@@ -1,112 +1,201 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, FlatList, SafeAreaView, TouchableOpacity, Alert, Modal, TextInput, ScrollView, KeyboardAvoidingView, Platform, Switch, RefreshControl, ActivityIndicator } from 'react-native';
+import { supabase } from './supabase';
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, FlatList, SafeAreaView, TouchableOpacity, Alert, Modal, TextInput, ScrollView, KeyboardAvoidingView, Platform, Switch, RefreshControl } from 'react-native';
+import { Swipeable, GestureHandlerRootView } from 'react-native-gesture-handler';
 import { Feather } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { StatusBar } from 'expo-status-bar';
-import { supabase } from './supabase';
-import Auth from './Auth';
 
-export default function App() {
-  const [session, setSession] = useState(null);
-  const [loadingSession, setLoadingSession] = useState(true);
-  const [isDarkMode, setIsDarkMode] = useState(false);
+function MainApp({ session }) {
+  const userId = session.user.id;
   const [abaAtual, setAbaAtual] = useState('dashboard'); 
   
   const dataHoje = new Date();
-  const mesAtualHoje = `${(dataHoje.getMonth() + 1).toString().padStart(2, '0')}/${dataHoje.getFullYear()}`;
+  const anoCorrente = dataHoje.getFullYear();
+  const mesAtualHoje = `${(dataHoje.getMonth() + 1).toString().padStart(2, '0')}/${anoCorrente}`;
   
   const [mesSelecionado, setMesSelecionado] = useState(mesAtualHoje);
   const [menuAberto, setMenuAberto] = useState(false);
   const [temNotificacao, setTemNotificacao] = useState(false);
   const [menuAdicionarVisivel, setMenuAdicionarVisivel] = useState(false);
   const [modalMesVisivel, setModalMesVisivel] = useState(false);
-  const [anoTemp, setAnoTemp] = useState(dataHoje.getFullYear());
+  const [anoTemp, setAnoTemp] = useState(anoCorrente);
 
   const [refreshing, setRefreshing] = useState(false);
   const [categoriasExpandidas, setCategoriasExpandidas] = useState({});
 
-  const [perfilNome, setPerfilNome] = useState('Dinho');
-  const [perfilEmail, setPerfilEmail] = useState('');
+  const [perfilNome, setPerfilNome] = useState('Diógenes Pícoro');
+  const [perfilEmail, setPerfilEmail] = useState(session.user.email);
   const [modalEditarPerfilVisivel, setModalEditarPerfilVisivel] = useState(false);
   const [modalSegurancaVisivel, setModalSegurancaVisivel] = useState(false);
   const [biometriaAtiva, setBiometriaAtiva] = useState(false);
-  const [anoVisaoAnual, setAnoVisaoAnual] = useState(dataHoje.getFullYear());
+
+  const [modalImportarVisivel, setModalImportarVisivel] = useState(false);
+  const [conteudoCsvInput, setConteudoCsvInput] = useState('');
+  const [transacoesPreview, setTransacoesPreview] = useState([]);
+
+  const [anoVisaoAnual, setAnoVisaoAnual] = useState(anoCorrente);
+
   const [metas, setMetas] = useState([]);
   const [categorias, setCategorias] = useState([]);
   const [transacoes, setTransacoes] = useState([]);
 
-  const [gerarReembolso, setGerarReembolso] = useState(false);
-
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      if (session?.user) { setPerfilEmail(session.user.email || ''); carregarDadosNuvem(session.user.id); }
-      setLoadingSession(false);
-    });
-
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-      if (session?.user) { setPerfilEmail(session.user.email || ''); carregarDadosNuvem(session.user.id); }
-    });
-
-    carregarConfiguracoesLocais();
-    return () => authListener?.subscription?.unsubscribe();
+    carregarDados();
   }, []);
 
-  useEffect(() => {
-    if (Platform.OS === 'web') {
-      const corFundo = isDarkMode ? '#0F172A' : '#F1F5F9';
-      document.body.style.backgroundColor = corFundo;
-      let metaThemeColor = document.querySelector("meta[name=theme-color]");
-      if (!metaThemeColor) {
-        metaThemeColor = document.createElement("meta");
-        metaThemeColor.name = "theme-color";
-        document.head.appendChild(metaThemeColor);
+  const carregarDados = async () => {
+    try {
+      const { data, error } = await supabase.from('cloud_state').select('*').eq('user_id', userId).maybeSingle();
+      
+      const categoriasPadrao = [
+        { id: '1', nome: 'Alimentação', cor: '#F59E0B' }, { id: '2', nome: 'Moradia', cor: '#3B82F6' },
+        { id: '3', nome: 'Cartão de Crédito', cor: '#8B5CF6' }, { id: '4', nome: 'Família', cor: '#10B981' },
+        { id: '5', nome: 'Namorada', cor: '#EC4899' }, { id: '6', nome: 'Amigos', cor: '#14B8A6' },
+        { id: '7', nome: 'Lazer', cor: '#F43F5E' }, { id: '8', nome: 'Saúde', cor: '#06B6D4' },
+        { id: '9', nome: 'Renda', cor: '#10B981' }, { id: '10', nome: 'Outros', cor: '#64748B' }
+      ];
+
+      if (!data) {
+        await supabase.from('cloud_state').insert({
+          user_id: userId,
+          transacoes: [],
+          categorias: categoriasPadrao,
+          metas: [],
+          perfil_nome: 'Diógenes Pícoro',
+          perfil_email: session.user.email
+        });
+        setCategorias(categoriasPadrao);
+      } else {
+        setTransacoes(data.transacoes || []);
+        setCategorias(data.categorias && data.categorias.length > 0 ? data.categorias : categoriasPadrao);
+        setMetas(data.metas || []);
+        if (data.perfil_nome) setPerfilNome(data.perfil_nome);
+        if (data.perfil_email) setPerfilEmail(data.perfil_email);
       }
-      metaThemeColor.setAttribute("content", isDarkMode ? '#1E293B' : '#FFFFFF');
+    } catch (e) {
+      console.log('Erro ao carregar dados da nuvem', e);
     }
-  }, [isDarkMode]);
-
-  const carregarConfiguracoesLocais = async () => {
-    try {
-      const temaSalvo = await AsyncStorage.getItem('@temaEscuro');
-      const nomeSalvo = await AsyncStorage.getItem('@perfilNome');
-      const categoriasSalvas = await AsyncStorage.getItem('@categorias');
-      const metasSalvas = await AsyncStorage.getItem('@metas');
-
-      if (temaSalvo !== null) setIsDarkMode(JSON.parse(temaSalvo));
-      if (nomeSalvo) setPerfilNome(nomeSalvo);
-      if (metasSalvas) setMetas(JSON.parse(metasSalvas));
-
-      if (categoriasSalvas) { setCategorias(JSON.parse(categoriasSalvas)); } 
-      else {
-        setCategorias([
-          { id: '1', nome: 'Alimentação', cor: '#F59E0B' }, { id: '2', nome: 'Moradia', cor: '#3B82F6' },
-          { id: '3', nome: 'Cartão de Crédito', cor: '#8B5CF6' }, { id: '4', nome: 'Família', cor: '#10B981' },
-          { id: '5', nome: 'Namorada', cor: '#EC4899' }, { id: '6', nome: 'Amigos', cor: '#14B8A6' },
-          { id: '7', nome: 'Lazer', cor: '#F43F5E' }, { id: '8', nome: 'Saúde', cor: '#06B6D4' },
-          { id: '9', nome: 'Renda', cor: '#10B981' }, { id: '10', nome: 'Outros', cor: '#64748B' }
-        ]);
-      }
-    } catch (e) { console.log(e); }
   };
 
-  const carregarDadosNuvem = async (userId) => {
-    try {
-      const { data, error } = await supabase.from('transacoes').select('*').eq('user_id', userId).order('created_at', { ascending: false });
-      if (data && !error) {
-        setTransacoes(data.map(t => ({ 
-          id: t.id, descricao: t.descricao, valor: Number(t.valor), tipo: t.tipo, categoria: t.categoria, modalidade: t.modalidade, 
-          dataCompra: t.data_compra, dataVencimento: t.data_vencimento, pago: t.pago
-        })));
-      }
-    } catch (e) { console.log(e); }
+  const atualizarTransacoes = async (novasTransacoes) => {
+    setTransacoes(novasTransacoes);
+    try { await supabase.from('cloud_state').update({ transacoes: novasTransacoes }).eq('user_id', userId); } 
+    catch (e) { console.log('Erro ao salvar transações na nuvem', e); }
   };
 
-  const toggleTema = async () => { const novoTema = !isDarkMode; setIsDarkMode(novoTema); try { await AsyncStorage.setItem('@temaEscuro', JSON.stringify(novoTema)); } catch (e) { } };
-  const handleLogout = async () => { await supabase.auth.signOut(); setSession(null); setTransacoes([]); };
-  const atualizarCategorias = async (novas) => { setCategorias(novas); try { await AsyncStorage.setItem('@categorias', JSON.stringify(novas)); } catch (e) { } };
-  const atualizarMetas = async (novas) => { setMetas(novas); try { await AsyncStorage.setItem('@metas', JSON.stringify(novas)); } catch (e) { } };
+  const atualizarCategorias = async (novasCategorias) => {
+    setCategorias(novasCategorias);
+    try { await supabase.from('cloud_state').update({ categorias: novasCategorias }).eq('user_id', userId); } 
+    catch (e) { console.log('Erro ao salvar categorias na nuvem', e); }
+  };
+
+  const atualizarMetas = async (novasMetas) => {
+    setMetas(novasMetas);
+    try { await supabase.from('cloud_state').update({ metas: novasMetas }).eq('user_id', userId); } 
+    catch (e) { console.log('Erro ao salvar metas na nuvem', e); }
+  };
+
+  const somarMesesData = (dataStr, qtdMeses) => {
+    const partes = dataStr.split('/');
+    if (partes.length !== 3) return dataStr;
+    let dia = parseInt(partes[0], 10);
+    let mes = parseInt(partes[1], 10) - 1 + qtdMeses;
+    let ano = parseInt(partes[2], 10);
+    
+    let d = new Date(ano, mes, dia);
+    return `${d.getDate().toString().padStart(2, '0')}/${(d.getMonth() + 1).toString().padStart(2, '0')}/${d.getFullYear()}`;
+  };
+
+  const processarTextoCsv = (texto) => {
+    const linhas = texto.split('\n');
+    let listaProcessada = [];
+
+    linhas.forEach((linha, idx) => {
+      if (!linha.trim() || linha.toUpperCase().includes('DATA;')) return; 
+      
+      const colunas = linha.split(';'); 
+      if (colunas.length >= 4) {
+        const diaMes = colunas[0]?.trim() || '01/01';
+        const dataCompraStr = `${diaMes}/${anoCorrente}`;
+        const descStr = colunas[1]?.trim() || 'Importado';
+        const parcelaInfoStr = colunas[2]?.trim() || 'Única'; 
+        
+        let valorParcelaStr = colunas[3]?.trim() || '0';
+        let isNegativo = valorParcelaStr.includes('-');
+        let valorParcelaNum = parseFloat(valorParcelaStr.replace(/[R$\s-]/g, '').replace(/\./g, '').replace(',', '.')) || 0;
+
+        let totalParcelas = 1;
+        if (parcelaInfoStr.toLowerCase() !== 'única' && parcelaInfoStr.includes('/')) {
+          const partesParcela = parcelaInfoStr.split('/');
+          totalParcelas = parseInt(partesParcela[1], 10) || 1;
+        }
+
+        let catSugerida = 'Cartão de Crédito';
+        const descLower = descStr.toLowerCase();
+        if (descLower.includes('uber') || descLower.includes('99') || descLower.includes('posto') || descLower.includes('gasolina')) catSugerida = 'Lazer';
+        else if (descLower.includes('supermercado') || descLower.includes('mercado') || descLower.includes('ifood') || descLower.includes('padaria') || descLower.includes('saude') || descLower.includes('saude online') || descLower.includes('burger king')) catSugerida = 'Alimentação';
+        else if (descLower.includes('aluguel') || descLower.includes('luz') || descLower.includes('agua') || descLower.includes('condominio')) catSugerida = 'Moradia';
+        else if (descLower.includes('salario') || descLower.includes('pix recebido')) catSugerida = 'Renda';
+
+        let tipoTransacao = isNegativo || descLower.includes('estorno') ? 'entrada' : 'saida';
+
+        if (totalParcelas === 1) {
+          listaProcessada.push({
+            id: `${Date.now()}_${idx}`,
+            descricao: descStr,
+            valor: valorParcelaNum,
+            tipo: tipoTransacao,
+            modalidade: 'a_vista',
+            categoria: catSugerida,
+            dataCompra: dataCompraStr,
+            dataVencimento: somarMesesData(dataCompraStr, 1), 
+            fixado: false,
+            pago: false
+          });
+        } else {
+          for (let p = 1; p <= totalParcelas; p++) {
+            const dataVencParcela = somarMesesData(dataCompraStr, p);
+            listaProcessada.push({
+              id: `${Date.now()}_${idx}_${p}`,
+              descricao: `${descStr} [${p}/${totalParcelas}]`,
+              valor: valorParcelaNum,
+              tipo: tipoTransacao,
+              modalidade: 'parcelada',
+              qtdParcelas: String(totalParcelas),
+              parcelasInfo: `${p}/${totalParcelas}`,
+              categoria: catSugerida,
+              dataCompra: dataCompraStr,
+              dataVencimento: dataVencParcela,
+              fixado: false,
+              pago: false
+            });
+          }
+        }
+      }
+    });
+
+    setTransacoesPreview(listaProcessada);
+    if (Platform.OS === 'web') window.alert(`${listaProcessada.length} parcelas geradas no ciclo! Revise a prévia.`);
+  };
+
+  const confirmarImportacaoLote = () => {
+    if (transacoesPreview.length === 0) return;
+    const novas = [...transacoesPreview, ...transacoes];
+    atualizarTransacoes(novas);
+
+    if (transacoesPreview.length > 0) {
+      const primeiraData = transacoesPreview[0].dataVencimento;
+      const partes = primeiraData.split('/');
+      if (partes.length === 3) {
+        setMesSelecionado(`${partes[1]}/${partes[2]}`);
+      }
+    }
+
+    setModalImportarVisivel(false);
+    setConteudoCsvInput('');
+    setTransacoesPreview([]);
+    Platform.OS === 'web' ? window.alert('Importação concluída e salva na nuvem! Visualizando cobranças.') : Alert.alert('Sucesso', 'Importação salva na nuvem!');
+  };
 
   const [modalNovaMetaVisivel, setModalNovaMetaVisivel] = useState(false);
   const [idEditandoMeta, setIdEditandoMeta] = useState(null);
@@ -119,6 +208,7 @@ export default function App() {
   const [novaMetaQtdParcelas, setNovaMetaQtdParcelas] = useState('2');
   const [novaMetaOrigemConta, setNovaMetaOrigemConta] = useState('Conta Corrente');
   const [novaMetaDataAlvo, setNovaMetaDataAlvo] = useState('');
+
   const meiosPagamento = ['Pix', 'Cartão de Crédito', 'Cartão de Débito', 'Dinheiro', 'Boleto'];
   const contasOrigem = ['Conta Corrente', 'Nubank', 'Itaú', 'Inter', 'Outros'];
 
@@ -146,266 +236,500 @@ export default function App() {
   const [calendarioVisivel, setCalendarioVisivel] = useState(false);
   const [campoDataAtivo, setCampoDataAtivo] = useState('compra'); 
   const [calMes, setCalMes] = useState(dataHoje.getMonth() + 1);
-  const [calAno, setCalAno] = useState(dataHoje.getFullYear());
+  const [calAno, setCalAno] = useState(anoCorrente);
 
   const nomesMeses = { '01': 'Janeiro', '02': 'Fevereiro', '03': 'Março', '04': 'Abril', '05': 'Maio', '06': 'Junho', '07': 'Julho', '08': 'Agosto', '09': 'Setembro', '10': 'Outubro', '11': 'Novembro', '12': 'Dezembro' };
-  const mesesAbreviados = [{ num: 1, nome: 'Jan' }, { num: 2, nome: 'Fev' }, { num: 3, nome: 'Mar' }, { num: 4, nome: 'Abr' }, { num: 5, nome: 'Mai' }, { num: 6, nome: 'Jun' }, { num: 7, nome: 'Jul' }, { num: 8, 'nome': 'Ago' }, { num: 9, nome: 'Set' }, { num: 10, nome: 'Out' }, { num: 11, nome: 'Nov' }, { num: 12, nome: 'Dez' }];
+  const mesesAbreviados = [{ num: 1, nome: 'Jan' }, { num: 2, nome: 'Fev' }, { num: 3, nome: 'Mar' }, { num: 4, nome: 'Abr' }, { num: 5, nome: 'Mai' }, { num: 6, nome: 'Jun' }, { num: 7, nome: 'Jul' }, { num: 8, nome: 'Ago' }, { num: 9, nome: 'Set' }, { num: 10, nome: 'Out' }, { num: 11, nome: 'Nov' }, { num: 12, nome: 'Dez' }];
 
-  const onRefresh = useCallback(() => {
+  const onRefresh = React.useCallback(() => {
     setRefreshing(true);
-    if (session?.user) { carregarDadosNuvem(session.user.id).then(() => setRefreshing(false)); } else { setRefreshing(false); }
-  }, [session]);
+    carregarDados().then(() => setRefreshing(false));
+  }, []);
 
   const transacoesDoMes = transacoes.filter(t => {
     const dataAlvo = t.dataVencimento || t.dataCompra;
     if (!dataAlvo) return true;
-    const partes = dataAlvo.split('/');
-    if (partes.length === 3) return `${partes[1]}/${partes[2]}` === mesSelecionado;
+    const partesData = dataAlvo.split('/');
+    if (partesData.length === 3) return `${partesData[1]}/${partesData[2]}` === mesSelecionado;
     return true;
   });
 
-  const transacoesOrdenadasDoMes = [...transacoesDoMes];
-  const receitas = transacoesDoMes.filter(t => t.tipo === 'entrada').reduce((acc, t) => acc + t.valor, 0);
-  const despesas = transacoesDoMes.filter(t => t.tipo === 'saida').reduce((acc, t) => acc + t.valor, 0);
+  const transacoesOrdenadasDoMes = [...transacoesDoMes].sort((a, b) => {
+    if (a.fixado && !b.fixado) return -1;
+    if (!a.fixado && b.fixado) return 1;
+    return 0;
+  });
+
+  const receitas = transacoesDoMes.filter(t => t.tipo === 'entrada').reduce((acc, t) => acc + (Number(t.valor) || 0), 0);
+  const despesas = transacoesDoMes.filter(t => t.tipo === 'saida').reduce((acc, t) => acc + (Number(t.valor) || 0), 0);
+  const despesasPagas = transacoesDoMes.filter(t => t.tipo === 'saida' && t.pago).reduce((acc, t) => acc + (Number(t.valor) || 0), 0);
+  const despesasPendentes = despesas - despesasPagas;
+
   const saldo = receitas - despesas;
   const porcentagemDespesa = receitas > 0 ? (despesas / receitas) * 100 : (despesas > 0 ? 100 : 0);
   const porcentagemLimitada = Math.min(porcentagemDespesa, 100);
+
   const mesAtualNome = nomesMeses[mesSelecionado.split('/')[0]];
   const anoAtual = mesSelecionado.split('/')[1];
 
   const calcularDespesasPorCategoria = () => {
     let mapaCategorias = {};
     transacoesDoMes.forEach(t => {
-      if (t.tipo === 'saida') {
+      if (t.tipo === 'saida' && !t.pago) { 
         if (!mapaCategorias[t.categoria]) mapaCategorias[t.categoria] = 0;
-        mapaCategorias[t.categoria] += t.valor;
+        mapaCategorias[t.categoria] += (Number(t.valor) || 0);
       }
     });
-    return Object.keys(mapaCategorias).map(cat => ({ nome: cat, total: mapaCategorias[cat], porcentagem: despesas > 0 ? ((mapaCategorias[cat] / despesas) * 100) : 0 })).sort((a, b) => b.total - a.total);
+    return Object.keys(mapaCategorias).map(cat => ({
+      nome: cat,
+      total: mapaCategorias[cat],
+      porcentagem: despesasPendentes > 0 ? ((mapaCategorias[cat] / despesasPendentes) * 100) : 0
+    })).sort((a, b) => b.total - a.total);
   };
   const despesasAgrupadas = calcularDespesasPorCategoria();
 
   const gerarDadosAnuais = (ano) => {
-    let dados = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'].map(m => ({ mes: m, receitas: 0, despesas: 0 }));
+    const meses = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+    let dados = meses.map(m => ({ mes: m, receitas: 0, despesas: 0 }));
     transacoes.forEach(t => {
       const dataAlvo = t.dataVencimento || t.dataCompra;
       if (!dataAlvo) return;
       const partes = dataAlvo.split('/');
       if (partes.length === 3 && parseInt(partes[2], 10) === ano) {
         const mesIndex = parseInt(partes[1], 10) - 1;
-        if (t.tipo === 'entrada') dados[mesIndex].receitas += t.valor;
-        else if (t.tipo === 'saida') dados[mesIndex].despesas += t.valor;
+        if (t.tipo === 'entrada') dados[mesIndex].receitas += (Number(t.valor) || 0);
+        else if (t.tipo === 'saida') dados[mesIndex].despesas += (Number(t.valor) || 0);
       }
     });
     return dados;
-  };
-
-  const mudarMes = (direcao) => {
-    let [mes, ano] = mesSelecionado.split('/'); let mesNum = parseInt(mes, 10); let anoNum = parseInt(ano, 10);
-    if (direcao === 'voltar') { mesNum -= 1; if (mesNum === 0) { mesNum = 12; anoNum -= 1; } } 
-    else { mesNum += 1; if (mesNum === 13) { mesNum = 1; anoNum += 1; } }
-    setMesSelecionado(`${mesNum.toString().padStart(2, '0')}/${anoNum}`);
   };
 
   const abrirSeletorMes = () => { setAnoTemp(parseInt(anoAtual)); setModalMesVisivel(true); };
   const escolherMes = (mesNum) => { setMesSelecionado(`${mesNum.toString().padStart(2, '0')}/${anoTemp}`); setModalMesVisivel(false); };
   
   const abrirCalendario = (campo) => { 
-    setCampoDataAtivo(campo); let dataReferencia = campo === 'meta_alvo' ? novaMetaDataAlvo : novaDataCompra;
-    const partes = dataReferencia.split('/');
+    setCampoDataAtivo(campo); 
+    let dataReferencia = campo === 'meta_alvo' ? novaMetaDataAlvo : (campo === 'vencimento' ? novaDataVencimento : novaDataCompra);
+    const partes = dataReferencia ? dataReferencia.split('/') : [];
     if (partes.length === 3) { setCalMes(parseInt(partes[1], 10)); setCalAno(parseInt(partes[2], 10)); }
     setCalendarioVisivel(true); 
   };
   
   const selecionarDia = (dia) => {
     const dataFormatada = `${dia.toString().padStart(2, '0')}/${calMes.toString().padStart(2, '0')}/${calAno}`;
-    if (campoDataAtivo === 'meta_alvo') setNovaMetaDataAlvo(dataFormatada);
-    else if (campoDataAtivo === 'compra') { setNovaDataCompra(dataFormatada); if (!novaDataVencimento || novoTipo === 'entrada') setNovaDataVencimento(dataFormatada); } 
-    else setNovaDataVencimento(dataFormatada); 
+    if (campoDataAtivo === 'meta_alvo') {
+      setNovaMetaDataAlvo(dataFormatada);
+    } else if (campoDataAtivo === 'compra') { 
+      setNovaDataCompra(dataFormatada); 
+      if (!novaDataVencimento || novoTipo === 'entrada') setNovaDataVencimento(dataFormatada); 
+    } else { 
+      setNovaDataVencimento(dataFormatada); 
+    }
     setCalendarioVisivel(false);
   };
-  const arrayDias = Array.from({ length: new Date(calAno, calMes, 0).getDate() }, (_, i) => i + 1);
+  
+  const diasNoMes = new Date(calAno, calMes, 0).getDate();
+  const arrayDias = Array.from({ length: diasNoMes }, (_, i) => i + 1);
+  const primeiroDiaDoMes = new Date(calAno, calMes - 1, 1).getDay(); 
+  const arrayDiasSemana = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+  const diasVazios = Array.from({ length: primeiroDiaDoMes }, (_, i) => `vazio-${i}`);
+  const arrayDiasCompletos = [...diasVazios, ...arrayDias];
 
   const escolherTipoTransacao = (tipo) => {
-    const hoje = new Date(); const df = `${hoje.getDate().toString().padStart(2, '0')}/${(hoje.getMonth() + 1).toString().padStart(2, '0')}/${hoje.getFullYear()}`;
-    setNovoTipo(tipo); setNovaCategoriaForm(tipo === 'entrada' ? 'Renda' : 'Cartão de Crédito'); setNovaDataCompra(df); setNovaDataVencimento(df); 
+    const dataHojeFormatada = `${dataHoje.getDate().toString().padStart(2, '0')}/${(dataHoje.getMonth() + 1).toString().padStart(2, '0')}/${anoCorrente}`;
+    setNovoTipo(tipo); setNovaCategoriaForm(tipo === 'entrada' ? 'Renda' : 'Cartão de Crédito'); setNovaDataCompra(dataHojeFormatada); setNovaDataVencimento(dataHojeFormatada); 
     setMenuAdicionarVisivel(false); setTimeout(() => { setModalVisivel(true); }, 150);
   };
-  
-  const fecharModal = () => { setModalVisivel(false); setIdEditando(null); setNovaDescricao(''); setNovoValor(''); setNovaModalidade('a_vista'); setQtdParcelas('2'); setNovoTipo('saida'); setNovaCategoriaForm('Cartão de Crédito'); setCalendarioVisivel(false); setGerarReembolso(false); };
-  
+
+  const fecharModal = () => { setModalVisivel(false); setIdEditando(null); setNovaDescricao(''); setNovoValor(''); setNovaModalidade('a_vista'); setQtdParcelas('2'); setNovoTipo('saida'); setNovaCategoriaForm('Cartão de Crédito'); setCalendarioVisivel(false); };
+
   const abrirEdicao = (item) => {
-    setIdEditando(item.id); setNovoTipo(item.tipo); setNovaModalidade(item.modalidade || 'a_vista'); setNovaDescricao(item.descricao); setNovaCategoriaForm(item.categoria); setNovoValor(item.valor.toString()); setNovaDataCompra(item.dataCompra); setNovaDataVencimento(item.dataVencimento); setModalVisivel(true);
+    setIdEditando(item.id);
+    setNovoTipo(item.tipo);
+    setNovaModalidade(item.modalidade || 'a_vista');
+    setNovaDescricao(item.descricao);
+    setNovaCategoriaForm(item.categoria);
+    setNovoValor(item.valor.toString());
+    setNovaDataCompra(item.dataCompra);
+    setNovaDataVencimento(item.dataVencimento);
+    const totalParcelasSalvo = item.qtdParcelas || (item.parcelasInfo ? item.parcelasInfo.split('/')[1] : '2');
+    setQtdParcelas(String(totalParcelasSalvo));
+    setModalVisivel(true);
   };
 
-  const salvarTransacao = async () => {
-    if (!novaDescricao || !novoValor) { Platform.OS === 'web' ? window.alert("Preencha a descrição e o valor.") : Alert.alert("Erro", "Preencha."); return; }
+  const salvarTransacao = () => {
+    if (!novaDescricao || !novoValor) { Platform.OS === 'web' ? window.alert("Preencha a descrição e o valor.") : Alert.alert("Erro", "Preencha a descrição e o valor."); return; }
+    if (novaModalidade !== 'fixa' && !novaDataCompra) { Platform.OS === 'web' ? window.alert("Selecione a data da transação.") : Alert.alert("Erro", "Selecione a data da transação."); return; }
+
     const valorTotal = parseFloat(novoValor.replace(',', '.'));
-    let dataBaseCompra = novaDataCompra; let vencimentoBase = novoTipo === 'entrada' ? novaDataCompra : (novaDataVencimento || novaDataCompra);
-    if (novoTipo === 'saida' && novaModalidade === 'fixa') { dataBaseCompra = `01/${mesSelecionado}`; vencimentoBase = `01/${mesSelecionado}`; }
-    const somarMesesData = (dataStr, qtd) => { const p = dataStr.split('/'); let d = new Date(parseInt(p[2], 10), parseInt(p[1], 10) - 1 + qtd, parseInt(p[0], 10)); return `${d.getDate().toString().padStart(2, '0')}/${(d.getMonth() + 1).toString().padStart(2, '0')}/${d.getFullYear()}`; };
+    let dataBaseCompra = novaDataCompra;
+    let vencimentoBase = novoTipo === 'entrada' ? novaDataCompra : (novaDataVencimento || novaDataCompra);
+
+    if (novoTipo === 'saida' && novaModalidade === 'fixa') {
+      dataBaseCompra = `01/${mesSelecionado}`;
+      vencimentoBase = `01/${mesSelecionado}`;
+    }
+
+    let transacoesAtualizadas = [];
 
     if (idEditando) {
-      const atualizada = { descricao: novaDescricao, valor: valorTotal, tipo: novoTipo, categoria: novaCategoriaForm, modalidade: novaModalidade, data_compra: dataBaseCompra, data_vencimento: vencimentoBase };
-      const { error } = await supabase.from('transacoes').update(atualizada).eq('id', idEditando);
-      if (!error) setTransacoes(prev => prev.map(t => t.id === idEditando ? { ...t, ...atualizada, dataCompra: dataBaseCompra, dataVencimento: vencimentoBase } : t));
-    } else {
-      let novas = [];
-      if (novoTipo === 'saida' && novaModalidade === 'parcelada') {
-        const nParcelas = Math.max(parseInt(qtdParcelas, 10) || 2, 2); const vParc = parseFloat((valorTotal / nParcelas).toFixed(2));
-        for (let i = 0; i < nParcelas; i++) { novas.push({ id: `${Date.now()}_${i}`, user_id: session.user.id, descricao: `${novaDescricao} [${i + 1}/${nParcelas}]`, valor: vParc, tipo: 'saida', modalidade: 'parcelada', categoria: novaCategoriaForm, data_compra: dataBaseCompra, data_vencimento: somarMesesData(vencimentoBase, i), pago: false }); }
-      } else if (novoTipo === 'saida' && novaModalidade === 'fixa') {
-        for (let i = 0; i < 12; i++) { novas.push({ id: `${Date.now()}_fixa_${i}`, user_id: session.user.id, descricao: `${novaDescricao} (Fixa)`, valor: valorTotal, tipo: 'saida', modalidade: 'fixa', categoria: novaCategoriaForm, data_compra: dataBaseCompra, data_vencimento: somarMesesData(vencimentoBase, i), pago: false }); }
-      } else {
-        novas.push({ id: Date.now().toString(), user_id: session.user.id, descricao: novaDescricao, valor: valorTotal, tipo: novoTipo, modalidade: novoTipo === 'entrada' ? 'a_vista' : novaModalidade, categoria: novaCategoriaForm, data_compra: dataBaseCompra, data_vencimento: vencimentoBase, pago: false });
-        
-        if (novoTipo === 'saida' && gerarReembolso) {
-          const dataReem = somarMesesData(vencimentoBase, 1);
-          novas.push({ id: Date.now().toString() + '_reembolso', user_id: session.user.id, descricao: `[Reembolso] ${novaDescricao}`, valor: valorTotal, tipo: 'entrada', modalidade: 'a_vista', categoria: 'Renda', data_compra: dataReem, data_vencimento: dataReem, pago: false });
+      const itemAntigo = transacoes.find(t => t.id === idEditando);
+      const mudouParaParcelada = novoTipo === 'saida' && novaModalidade === 'parcelada' && itemAntigo?.modalidade !== 'parcelada';
+
+      if (mudouParaParcelada) {
+        const nParcelas = Math.max(parseInt(qtdParcelas, 10) || 2, 2);
+        const valorParcela = parseFloat((valorTotal / nParcelas).toFixed(2));
+        let novas = [];
+        for (let i = 0; i < nParcelas; i++) {
+          novas.push({
+            id: `${Date.now()}_${i}`,
+            descricao: `${novaDescricao} [${i + 1}/${nParcelas}]`,
+            valor: valorParcela,
+            tipo: 'saida',
+            modalidade: 'parcelada',
+            qtdParcelas: String(nParcelas),
+            parcelasInfo: `${i + 1}/${nParcelas}`,
+            categoria: novaCategoriaForm,
+            dataCompra: dataBaseCompra,
+            dataVencimento: somarMesesData(vencimentoBase, i),
+            fixado: itemAntigo?.fixado || false,
+            pago: i === 0 ? (itemAntigo?.pago || false) : false
+          });
         }
+        transacoesAtualizadas = [...novas, ...transacoes.filter(t => t.id !== idEditando)];
+      } else {
+        transacoesAtualizadas = transacoes.map(t => t.id === idEditando ? {
+          ...t,
+          descricao: novaDescricao,
+          valor: valorTotal,
+          tipo: novoTipo,
+          categoria: novaCategoriaForm,
+          modalidade: novaModalidade,
+          qtdParcelas: novaModalidade === 'parcelada' ? qtdParcelas : undefined,
+          dataCompra: dataBaseCompra,
+          dataVencimento: vencimentoBase
+        } : t);
       }
-      const { error } = await supabase.from('transacoes').insert(novas);
-      if (!error) { const form = novas.map(n => ({...n, dataCompra: n.data_compra, dataVencimento: n.data_vencimento})); setTransacoes(prev => [...form, ...prev]); }
+    } else {
+      if (novoTipo === 'saida' && novaModalidade === 'parcelada') {
+        const nParcelas = Math.max(parseInt(qtdParcelas, 10) || 2, 2);
+        const valorParcela = parseFloat((valorTotal / nParcelas).toFixed(2));
+        let novas = [];
+        for (let i = 0; i < nParcelas; i++) {
+          novas.push({
+            id: `${Date.now()}_${i}`,
+            descricao: `${novaDescricao} [${i + 1}/${nParcelas}]`,
+            valor: valorParcela,
+            tipo: 'saida',
+            modalidade: 'parcelada',
+            qtdParcelas: String(nParcelas),
+            parcelasInfo: `${i + 1}/${nParcelas}`,
+            categoria: novaCategoriaForm,
+            dataCompra: dataBaseCompra,
+            dataVencimento: somarMesesData(vencimentoBase, i),
+            fixado: false,
+            pago: false
+          });
+        }
+        transacoesAtualizadas = [...novas, ...transacoes];
+      } else if (novoTipo === 'saida' && novaModalidade === 'fixa') {
+        let recorrentes = [];
+        for (let i = 0; i < 12; i++) {
+          recorrentes.push({
+            id: `${Date.now()}_fixa_${i}`,
+            descricao: `${novaDescricao} (Fixa)`,
+            valor: valorTotal,
+            tipo: 'saida',
+            modalidade: 'fixa',
+            categoria: novaCategoriaForm,
+            dataCompra: dataBaseCompra,
+            dataVencimento: somarMesesData(vencimentoBase, i),
+            fixado: false,
+            pago: false
+          });
+        }
+        transacoesAtualizadas = [...recorrentes, ...transacoes];
+      } else {
+        const nova = {
+          id: Date.now().toString(),
+          descricao: novaDescricao,
+          valor: valorTotal,
+          tipo: novoTipo,
+          modalidade: novoTipo === 'entrada' ? 'a_vista' : novaModalidade,
+          categoria: novaCategoriaForm,
+          dataCompra: dataBaseCompra,
+          dataVencimento: vencimentoBase,
+          fixado: false,
+          pago: false
+        };
+        transacoesAtualizadas = [nova, ...transacoes];
+      }
     }
+    atualizarTransacoes(transacoesAtualizadas);
     fecharModal();
   };
 
-  const excluirTransacao = async (id) => { 
-    const deletar = async () => { const { error } = await supabase.from('transacoes').delete().eq('id', id); if (!error) setTransacoes(prev => prev.filter(t => t.id !== id)); };
-    if (Platform.OS === 'web') { if (window.confirm("Apagar?")) deletar(); } else { Alert.alert("Excluir", "Apagar?", [{ text: "Cancelar", style: "cancel" }, { text: "Excluir", style: "destructive", onPress: deletar }]); }
+  const adicionarCategoria = () => {
+    if (!novaCategoriaNome.trim()) { Platform.OS === 'web' ? window.alert('O nome da categoria não pode ficar vazio.') : Alert.alert('Erro', 'O nome da categoria não pode ficar vazio.'); return; }
+    const nova = { id: Date.now().toString(), nome: novaCategoriaNome.trim(), cor: novaCategoriaCor };
+    const novasCategorias = [nova, ...categorias];
+    atualizarCategorias(novasCategorias);
+    setNovaCategoriaNome('');
   };
-  
-  const alternarPago = async (id) => { 
-    setTransacoes(prev => {
-      const item = prev.find(t => t.id === id); 
-      if (!item) return prev; 
-      const novoStatus = !item.pago;
-      supabase.from('transacoes').update({ pago: novoStatus }).eq('id', id).then();
-      return prev.map(t => t.id === id ? { ...t, pago: novoStatus } : t);
-    });
+
+  const excluirCategoria = (id, nome) => {
+    if (nome === 'Renda' || nome === 'Outros') { Platform.OS === 'web' ? window.alert('Esta é uma categoria do sistema e não pode ser apagada.') : Alert.alert('Aviso', 'Esta é uma categoria do sistema e não pode ser apagada.'); return; }
+    const deletar = () => {
+      const novasCategorias = categorias.filter(c => c.id !== id);
+      atualizarCategorias(novasCategorias);
+      if (novaCategoriaForm === nome) setNovaCategoriaForm('Outros');
+    };
+    if (Platform.OS === 'web') { if (window.confirm(`Tem certeza que deseja apagar "${nome}"?`)) { deletar(); } } 
+    else { Alert.alert('Apagar Categoria', `Tem certeza que deseja apagar "${nome}"?`, [{ text: 'Cancelar', style: 'cancel' }, { text: 'Apagar', style: 'destructive', onPress: deletar }]); }
   };
-  
-  const adicionarCategoria = () => { if (!novaCategoriaNome.trim()) return; atualizarCategorias([{ id: Date.now().toString(), nome: novaCategoriaNome.trim(), cor: novaCategoriaCor }, ...categorias]); setNovaCategoriaNome(''); };
-  const excluirCategoria = (id, nome) => { if (nome === 'Renda' || nome === 'Outros') return; const deletar = () => { atualizarCategorias(categorias.filter(c => c.id !== id)); if (novaCategoriaForm === nome) setNovaCategoriaForm('Outros'); }; if (Platform.OS === 'web') { if (window.confirm(`Apagar "${nome}"?`)) deletar(); } else { Alert.alert('Apagar', `Apagar "${nome}"?`, [{ text: 'Cancelar' }, { text: 'Apagar', onPress: deletar }]); } };
-  const mostrarDetalhes = (item) => { let msg = `Descrição: ${item.descricao}\nCategoria: ${item.categoria}\nData: ${item.dataCompra}\nValor: R$ ${item.valor.toFixed(2)}\nStatus: ${item.pago ? 'Pago ✅' : 'Pendente ⏳'}`; if (item.modalidade) { const rotulos = { a_vista: 'À Vista', parcelada: 'Parcelada', fixa: 'Fixa' }; msg += `\nTipo: ${rotulos[item.modalidade] || item.modalidade}`; } if (Platform.OS === 'web') window.alert(msg); else Alert.alert("Detalhes", msg); };
-  
-  const fecharModalMeta = () => { setModalNovaMetaVisivel(false); setIdEditandoMeta(null); setNovaMetaTitulo(''); setNovaMetaAlvo(''); setNovaMetaValorAtual(''); setNovaMetaCategoria('Outros'); setNovaMetaModalidade('a_vista'); setNovaMetaMeioPagamento('Pix'); setNovaMetaQtdParcelas('2'); setNovaMetaOrigemConta('Conta Corrente'); setNovaMetaDataAlvo(''); setCalendarioVisivel(false); };
-  const abrirEdicaoMeta = (meta) => { setIdEditandoMeta(meta.id); setNovaMetaTitulo(meta.titulo); setNovaMetaAlvo(meta.valorAlvo.toString()); setNovaMetaValorAtual(meta.valorAtual ? meta.valorAtual.toString() : '0'); setNovaMetaCategoria(meta.categoria || 'Outros'); setNovaMetaModalidade(meta.modalidade || 'a_vista'); setNovaMetaMeioPagamento(meta.meioPagamento || 'Pix'); setNovaMetaQtdParcelas(meta.qtdParcelas || '2'); setNovaMetaOrigemConta(meta.origemConta || 'Conta Corrente'); setNovaMetaDataAlvo(meta.dataAlvo || ''); setModalNovaMetaVisivel(true); };
-  const excluirMeta = (id) => { const deletar = () => atualizarMetas(metas.filter(m => m.id !== id)); if (Platform.OS === 'web') { if (window.confirm("Apagar meta?")) deletar(); } else { Alert.alert("Excluir", "Apagar meta?", [{ text: "Cancelar", style: "cancel" }, { text: "Excluir", style: "destructive", onPress: deletar }]); } };
-  
+
+  const excluirTransacao = (id) => { 
+    const deletar = () => atualizarTransacoes(transacoes.filter(t => t.id !== id));
+    if (Platform.OS === 'web') { if (window.confirm("Deseja apagar este registro?")) deletar(); } 
+    else { Alert.alert("Excluir", "Deseja apagar este registro?", [{ text: "Cancelar", style: "cancel" }, { text: "Excluir", style: "destructive", onPress: deletar }]); }
+  };
+
+  const alternarFixar = (id) => { atualizarTransacoes(transacoes.map(t => t.id === id ? { ...t, fixado: !t.fixado } : t)); };
+  const alternarPago = (id) => { atualizarTransacoes(transacoes.map(t => t.id === id ? { ...t, pago: !t.pago } : t)); };
+
+  const mostrarDetalhes = (item) => {
+    let msg = `Descrição: ${item.descricao}\nCategoria: ${item.categoria}\nData Compra: ${item.dataCompra}\nVencimento: ${item.dataVencimento}\nValor: R$ ${Number(item.valor || 0).toFixed(2)}\nStatus: ${item.pago ? 'Paga ✅' : 'Pendente ⏳'}`;
+    if (item.modalidade) { const rotulos = { a_vista: 'À Vista', parcelada: 'Parcelada', fixa: 'Fixa / Recorrente' }; msg += `\nTipo: ${rotulos[item.modalidade] || item.modalidade}`; }
+    Platform.OS === 'web' ? window.alert(msg) : Alert.alert("Detalhes", msg, [{ text: "Fechar", style: "default" }]);
+  };
+
+  const fecharModalMeta = () => {
+    setModalNovaMetaVisivel(false);
+    setIdEditandoMeta(null);
+    setNovaMetaTitulo('');
+    setNovaMetaAlvo('');
+    setNovaMetaValorAtual('');
+    setNovaMetaCategoria('Outros');
+    setNovaMetaModalidade('a_vista');
+    setNovaMetaMeioPagamento('Pix');
+    setNovaMetaQtdParcelas('2');
+    setNovaMetaOrigemConta('Conta Corrente');
+    setNovaMetaDataAlvo('');
+    setCalendarioVisivel(false);
+  };
+
+  const abrirEdicaoMeta = (meta) => {
+    setIdEditandoMeta(meta.id);
+    setNovaMetaTitulo(meta.titulo);
+    setNovaMetaAlvo(meta.valorAlvo.toString());
+    setNovaMetaValorAtual(meta.valorAtual ? meta.valorAtual.toString() : '0');
+    setNovaMetaCategoria(meta.categoria || 'Outros');
+    setNovaMetaModalidade(meta.modalidade || 'a_vista');
+    setNovaMetaMeioPagamento(meta.meioPagamento || 'Pix');
+    setNovaMetaQtdParcelas(meta.qtdParcelas || '2');
+    setNovaMetaOrigemConta(meta.origemConta || 'Conta Corrente');
+    setNovaMetaDataAlvo(meta.dataAlvo || '');
+    setModalNovaMetaVisivel(true);
+  };
+
+  const excluirMeta = (id) => {
+    const deletar = () => atualizarMetas(metas.filter(m => m.id !== id));
+    if (Platform.OS === 'web') { if (window.confirm("Deseja apagar esta meta?")) deletar(); } 
+    else { Alert.alert("Excluir", "Deseja apagar esta meta?", [{ text: "Cancelar", style: "cancel" }, { text: "Excluir", style: "destructive", onPress: deletar }]); }
+  };
+
+  const alternarFixarMeta = (id) => {
+    atualizarMetas(metas.map(m => m.id === id ? { ...m, fixado: !m.fixado } : m));
+  };
+
   const salvarMeta = () => {
-    if (!novaMetaTitulo || !novaMetaAlvo || !novaMetaDataAlvo) return;
-    const cat = categorias.find(c => c.nome === novaMetaCategoria); const objMeta = { titulo: novaMetaTitulo, valorAlvo: parseFloat(novaMetaAlvo.replace(',', '.')), categoria: novaMetaCategoria, modalidade: novaMetaModalidade, meioPagamento: novaMetaMeioPagamento, qtdParcelas: novaMetaModalidade === 'parcelada' ? novaMetaQtdParcelas : null, origemConta: novaMetaOrigemConta, dataAlvo: novaMetaDataAlvo, cor: cat ? cat.cor : '#3B82F6' };
-    if (idEditandoMeta) { atualizarMetas(metas.map(m => m.id === idEditandoMeta ? { ...m, ...objMeta, valorAtual: parseFloat((novaMetaValorAtual || '0').replace(',', '.')) } : m)); } else { atualizarMetas([{ id: Date.now().toString(), ...objMeta, valorAtual: 0 }, ...metas]); }
+    if (!novaMetaTitulo || !novaMetaAlvo || !novaMetaDataAlvo) { 
+      Platform.OS === 'web' ? window.alert("Preencha o título, o valor alvo e a data planejada!") : Alert.alert("Erro", "Preencha o título, o valor alvo e a data planejada!"); 
+      return; 
+    }
+    
+    const catEncontrada = categorias.find(c => c.nome === novaMetaCategoria);
+    const corSelecionada = catEncontrada ? catEncontrada.cor : '#3B82F6';
+
+    const objMeta = {
+      titulo: novaMetaTitulo,
+      valorAlvo: parseFloat(novaMetaAlvo.replace(',', '.')),
+      categoria: novaMetaCategoria,
+      modalidade: novaMetaModalidade,
+      meioPagamento: novaMetaMeioPagamento,
+      qtdParcelas: novaMetaModalidade === 'parcelada' ? novaMetaQtdParcelas : null,
+      origemConta: novaMetaOrigemConta,
+      dataAlvo: novaMetaDataAlvo,
+      cor: corSelecionada
+    };
+
+    if (idEditandoMeta) {
+      const metasAtualizadas = metas.map(m => m.id === idEditandoMeta ? {
+        ...m,
+        ...objMeta,
+        valorAtual: parseFloat((novaMetaValorAtual || '0').replace(',', '.'))
+      } : m);
+      atualizarMetas(metasAtualizadas);
+    } else {
+      const nova = { 
+        id: Date.now().toString(), 
+        ...objMeta,
+        valorAtual: 0, 
+        fixado: false
+      };
+      atualizarMetas([nova, ...metas]);
+    }
     fecharModalMeta();
   };
 
-  const depositarNaMeta = async () => {
-    if (!valorDeposito) return; const valorNum = parseFloat(valorDeposito.replace(',', '.'));
-    atualizarMetas(metas.map(m => m.id === metaSelecionada.id ? { ...m, valorAtual: m.valorAtual + valorNum } : m));
+  const depositarNaMeta = () => {
+    if (!valorDeposito) return; 
+    const valorNum = parseFloat(valorDeposito.replace(',', '.'));
+    
+    const novasMetas = metas.map(m => { 
+      if (m.id === metaSelecionada.id) return { ...m, valorAtual: m.valorAtual + valorNum }; 
+      return m; 
+    });
+    atualizarMetas(novasMetas);
+
     if (origemDeposito === 'carteira') {
-      const hoje = new Date(); const df = `${hoje.getDate().toString().padStart(2, '0')}/${(hoje.getMonth() + 1).toString().padStart(2, '0')}/${hoje.getFullYear()}`;
-      const novaDep = { id: Date.now().toString() + '_dep', user_id: session.user.id, descricao: `Depósito: ${metaSelecionada.titulo}`, valor: valorNum, tipo: 'saida', modalidade: 'a_vista', categoria: metaSelecionada.categoria || 'Outros', data_compra: df, data_vencimento: df, pago: true };
-      const { error } = await supabase.from('transacoes').insert([novaDep]);
-      if (!error) setTransacoes(prev => [{...novaDep, dataCompra: df, dataVencimento: df}, ...prev]);
+      const dataHojeFormatada = `${dataHoje.getDate().toString().padStart(2, '0')}/${(dataHoje.getMonth() + 1).toString().padStart(2, '0')}/${anoCorrente}`;
+      
+      const novaTransacao = {
+        id: Date.now().toString() + '_dep',
+        descricao: `Depósito: ${metaSelecionada.titulo}`,
+        valor: valorNum,
+        tipo: 'saida',
+        modalidade: 'a_vista',
+        categoria: metaSelecionada.categoria || 'Outros',
+        dataCompra: dataHojeFormatada,
+        dataVencimento: dataHojeFormatada,
+        fixado: false,
+        pago: true
+      };
+      atualizarTransacoes([novaTransacao, ...transacoes]);
     }
-    setModalDepositarVisivel(false); setValorDeposito(''); setMetaSelecionada(null); setOrigemDeposito('carteira');
+
+    setModalDepositarVisivel(false); 
+    setValorDeposito(''); 
+    setMetaSelecionada(null);
+    setOrigemDeposito('carteira');
+    Platform.OS === 'web' ? window.alert("Dinheiro guardado na nuvem!") : Alert.alert("Sucesso", "Dinheiro guardado na nuvem!");
   };
-  
+
   const abrirDepositarMeta = (meta) => { setMetaSelecionada(meta); setOrigemDeposito('carteira'); setModalDepositarVisivel(true); };
-  const lerNotificacao = () => { if (temNotificacao) { Platform.OS === 'web' ? window.alert("Tudo atualizado!") : Alert.alert("Sucesso", "Tudo atualizado!"); setTemNotificacao(false); } else { Platform.OS === 'web' ? window.alert("Sem notificações.") : Alert.alert("Notificações", "Sem notificações."); } };
-  const salvarEdicaoPerfil = async () => { try { await AsyncStorage.setItem('@perfilNome', perfilNome); setModalEditarPerfilVisivel(false); } catch (e) { } };
-  const getTopBarTitle = () => { if (abaAtual === 'dashboard') return 'Dashboard'; if (abaAtual === 'extrato') return 'Extrato'; if (abaAtual === 'perfil') return 'Meu Perfil'; if (abaAtual === 'visao_anual') return 'Relatórios'; if (abaAtual === 'metas') return 'Minhas Metas'; return 'Dashboard'; };
 
-  const styles = dynamicStyles(isDarkMode);
-  const iconColor = isDarkMode ? "#F8FAFC" : "#1E293B";
+  const lerNotificacao = () => {
+    if (temNotificacao) { Platform.OS === 'web' ? window.alert("Tudo atualizado e sincronizado!") : Alert.alert("Sucesso", "Tudo sincronizado!"); setTemNotificacao(false); } 
+    else { Platform.OS === 'web' ? window.alert("Sem notificações pendentes.") : Alert.alert("Notificações", "Sem notificações."); }
+  };
 
-  if (loadingSession) { return (<View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}><ActivityIndicator size="large" color="#3B82F6" /></View>); }
-  if (!session) { return <Auth onLoginSuccess={(user) => setSession({ user })} />; }
+  const salvarEdicaoPerfil = async () => {
+    try {
+      await supabase.from('cloud_state').update({ perfil_nome: perfilNome, perfil_email: perfilEmail }).eq('user_id', userId);
+      Platform.OS === 'web' ? window.alert('Perfil atualizado na nuvem!') : Alert.alert('Sucesso', 'Perfil atualizado na nuvem!'); 
+      setModalEditarPerfilVisivel(false);
+    } catch (e) { console.log('Erro ao salvar perfil', e); }
+  };
+
+  const getTopBarTitle = () => {
+    if (abaAtual === 'dashboard') return 'Dashboard';
+    if (abaAtual === 'extrato') return 'Extrato Agrupado';
+    if (abaAtual === 'perfil') return 'Meu Perfil';
+    if (abaAtual === 'visao_anual') return 'Relatórios';
+    if (abaAtual === 'metas') return 'Minhas Metas';
+    return 'Dashboard';
+  };
+
   const renderDashboard = () => (
     <ScrollView style={styles.scrollContent} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
-      <View style={styles.monthSelectorContainer}><TouchableOpacity style={styles.monthPill} onPress={abrirSeletorMes}><Text style={styles.monthPillText}>{mesAtualNome} / {anoAtual}</Text><Feather name="chevron-down" size={16} color={iconColor} style={{ marginLeft: 5 }} /></TouchableOpacity></View>
+      <View style={styles.monthSelectorContainer}><TouchableOpacity style={styles.monthPill} onPress={abrirSeletorMes}><Text style={styles.monthPillText}>{mesAtualNome} / {anoAtual}</Text><Feather name="chevron-down" size={16} color="#1E293B" style={{ marginLeft: 5 }} /></TouchableOpacity></View>
       <View style={styles.cardsContainer}>
-        <View style={[styles.summaryCard, { backgroundColor: isDarkMode ? '#064E3B' : '#F0FDF4' }]}><View><Text style={[styles.summaryLabel, { color: isDarkMode ? '#34D399' : '#15803D' }]}>Receitas</Text><Text style={[styles.summaryValue, { color: isDarkMode ? '#34D399' : '#15803D' }]}>R$ {receitas.toFixed(2).replace('.', ',')}</Text></View><Feather name="arrow-up-circle" size={28} color={isDarkMode ? '#34D399' : '#15803D'} /></View>
-        <View style={[styles.summaryCard, { backgroundColor: isDarkMode ? '#7F1D1D' : '#FEF2F2' }]}><View><Text style={[styles.summaryLabel, { color: isDarkMode ? '#F87171' : '#B91C1C' }]}>Despesas</Text><Text style={[styles.summaryValue, { color: isDarkMode ? '#F87171' : '#B91C1C' }]}>R$ {despesas.toFixed(2).replace('.', ',')}</Text></View><Feather name="arrow-down-circle" size={28} color={isDarkMode ? '#F87171' : '#B91C1C'} /></View>
-        <View style={[styles.summaryCard, { backgroundColor: isDarkMode ? '#1E3A8A' : '#EFF6FF' }]}><View><Text style={[styles.summaryLabel, { color: isDarkMode ? '#60A5FA' : '#1D4ED8' }]}>Saldo do Mês</Text><Text style={[styles.summaryValue, { color: isDarkMode ? '#60A5FA' : '#1D4ED8' }]}>R$ {saldo.toFixed(2).replace('.', ',')}</Text></View><Feather name="credit-card" size={28} color={isDarkMode ? '#60A5FA' : '#1D4ED8'} /></View>
+        <View style={[styles.summaryCard, { backgroundColor: '#F0FDF4' }]}><View><Text style={[styles.summaryLabel, { color: '#15803D' }]}>Receitas</Text><Text style={[styles.summaryValue, { color: '#15803D' }]}>R$ {receitas.toFixed(2).replace('.', ',')}</Text></View><Feather name="arrow-up-circle" size={28} color="#15803D" /></View>
+        <View style={[styles.summaryCard, { backgroundColor: '#FEF2F2' }]}><View><Text style={[styles.summaryLabel, { color: '#B91C1C' }]}>Despesas (Total)</Text><Text style={[styles.summaryValue, { color: '#B91C1C' }]}>R$ {despesas.toFixed(2).replace('.', ',')}</Text></View><Feather name="arrow-down-circle" size={28} color="#B91C1C" /></View>
+        <View style={[styles.summaryCard, { backgroundColor: '#EFF6FF' }]}><View><Text style={[styles.summaryLabel, { color: '#1D4ED8' }]}>Saldo do Mês</Text><Text style={[styles.summaryValue, { color: '#1D4ED8' }]}>R$ {saldo.toFixed(2).replace('.', ',')}</Text></View><Feather name="credit-card" size={28} color="#1D4ED8" /></View>
       </View>
-      <View style={styles.chartSection}><Text style={styles.sectionTitle}>Progresso do Orçamento</Text><View style={styles.chartBox}><Text style={styles.chartLabel}>Você comprometeu <Text style={{fontWeight: 'bold', color: isDarkMode ? '#F87171' : '#B91C1C'}}>{porcentagemLimitada.toFixed(0)}%</Text> das receitas.</Text><View style={styles.barraFundo}><View style={[styles.barraProgresso, { width: `${porcentagemLimitada}%` }]} /></View></View></View>
-      <View style={styles.categoriasSection}><Text style={styles.sectionTitle}>Despesas por Categoria</Text><View style={styles.categoriasListContainer}>{despesasAgrupadas.length === 0 ? (<Text style={styles.textoVazio}>Nenhum gasto neste mês.</Text>) : (despesasAgrupadas.map((item, index) => { const catObj = categorias.find(c => c.nome === item.nome); const cor = catObj ? catObj.cor : '#94A3B8'; return (<View key={index} style={styles.catRow}><View style={styles.catLeft}><View style={[styles.catBolinha, { backgroundColor: cor }]} /><Text style={styles.catNome}>{item.nome}</Text></View><View style={styles.catRight}><Text style={styles.catValor}>R$ {item.total.toFixed(2)}</Text><Text style={styles.catPercent}>{item.porcentagem.toFixed(0)}%</Text></View></View>) }))}</View></View>
+      
+      <View style={styles.statusPagamentoContainer}>
+        <View style={[styles.pagamentoCard, { borderLeftColor: '#F59E0B' }]}>
+          <Text style={styles.pagamentoLabel}>A Pagar (Pendentes)</Text>
+          <Text style={[styles.pagamentoValor, { color: '#F59E0B' }]}>R$ {despesasPendentes.toFixed(2)}</Text>
+        </View>
+        <View style={[styles.pagamentoCard, { borderLeftColor: '#10B981' }]}>
+          <Text style={styles.pagamentoLabel}>Contas Pagas</Text>
+          <Text style={[styles.pagamentoValor, { color: '#10B981' }]}>R$ {despesasPagas.toFixed(2)}</Text>
+        </View>
+      </View>
+
+      <View style={styles.chartSection}><Text style={styles.sectionTitle}>Progresso do Orçamento</Text><View style={styles.chartBox}><Text style={styles.chartLabel}>Você comprometeu <Text style={{fontWeight: 'bold', color: '#B91C1C'}}>{porcentagemLimitada.toFixed(0)}%</Text> das receitas.</Text><View style={styles.barraFundo}><View style={[styles.barraProgresso, { width: `${porcentagemLimitada}%` }]} /></View></View></View>
+      <View style={styles.categoriasSection}><Text style={styles.sectionTitle}>Despesas a Pagar (Por Categoria)</Text><View style={styles.categoriasListContainer}>{despesasAgrupadas.length === 0 ? (<Text style={styles.textoVazio}>Sem gastos pendentes.</Text>) : (despesasAgrupadas.map((item, index) => { const catObj = categorias.find(c => c.nome === item.nome); const cor = catObj ? catObj.cor : '#94A3B8'; return (<View key={index} style={styles.catRow}><View style={styles.catLeft}><View style={[styles.catBolinha, { backgroundColor: cor }]} /><Text style={styles.catNome}>{item.nome}</Text></View><View style={styles.catRight}><Text style={styles.catValor}>R$ {item.total.toFixed(2)}</Text><Text style={styles.catPercent}>{item.porcentagem.toFixed(0)}%</Text></View></View>) }))}</View></View>
       <View style={{height: 100}} /> 
     </ScrollView>
   );
 
   const renderExtrato = () => {
-    // 1. Separar as transações entre Pendentes e Pagas
-    const transacoesPendentes = transacoesOrdenadasDoMes.filter(t => !t.pago);
-    const transacoesPagas = transacoesOrdenadasDoMes.filter(t => t.pago);
-
-    // 2. Agrupar APENAS as Pendentes por categoria (Etiquetas originais)
     let mapaGrupos = {};
-    transacoesPendentes.forEach(t => {
-      if (!mapaGrupos[t.categoria]) {
-        const catObj = categorias.find(c => c.nome === t.categoria);
-        mapaGrupos[t.categoria] = {
-          nome: t.categoria,
-          cor: catObj ? catObj.cor : '#94A3B8',
-          transacoes: [],
-          totalEntrada: 0,
-          totalSaida: 0
-        };
+    transacoesOrdenadasDoMes.forEach(t => {
+      let nomeGrupo = t.pago ? '✅ PAGOS / CONCLUÍDOS' : t.categoria;
+      if (!mapaGrupos[nomeGrupo]) { 
+        const catObj = categorias.find(c => c.nome === t.categoria); 
+        const corGrupo = t.pago ? '#10B981' : (catObj ? catObj.cor : '#94A3B8');
+        mapaGrupos[nomeGrupo] = { nome: nomeGrupo, cor: corGrupo, transacoes: [], totalEntrada: 0, totalSaida: 0, isPago: t.pago }; 
       }
-      mapaGrupos[t.categoria].transacoes.push(t);
-      if (t.tipo === 'entrada') mapaGrupos[t.categoria].totalEntrada += t.valor;
-      else mapaGrupos[t.categoria].totalSaida += t.valor;
+      mapaGrupos[nomeGrupo].transacoes.push(t);
+      if (t.tipo === 'entrada') mapaGrupos[nomeGrupo].totalEntrada += (Number(t.valor) || 0); else mapaGrupos[nomeGrupo].totalSaida += (Number(t.valor) || 0);
     });
-    
-    const gruposArray = Object.values(mapaGrupos).sort((a,b) => (b.totalSaida + b.totalEntrada) - (a.totalSaida + a.totalEntrada));
+
+    const gruposArray = Object.values(mapaGrupos).sort((a,b) => {
+      if (a.isPago && !b.isPago) return 1;
+      if (!a.isPago && b.isPago) return -1;
+      return (b.totalSaida + b.totalEntrada) - (a.totalSaida + a.totalEntrada);
+    });
+
     const alternarCategoria = (catNome) => { setCategoriasExpandidas(prev => ({ ...prev, [catNome]: !prev[catNome] })); };
 
-    // 3. Cartão de transação (Com a tag estilo Wpp Business para as pagas)
-    const renderCardTransacao = (item, mostrarTag = false) => {
-      const catObj = categorias.find(c => c.nome === item.categoria);
-      const corCategoria = catObj ? catObj.cor : '#3B82F6';
+    const renderCardTransacao = (item) => {
+      const cardConteudo = (
+        <TouchableOpacity style={[styles.listCardGrouped, item.fixado && styles.cardFixado]} activeOpacity={0.9} onPress={() => mostrarDetalhes(item)}>
+          <View style={styles.listCardInfo}>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              {item.fixado && <Text style={{ marginRight: 5 }}>📌</Text>}
+              <Text style={[styles.listCardTitle, item.pago && { textDecorationLine: 'line-through', color: '#94A3B8' }]}>{item.descricao}</Text>
+            </View>
+            <Text style={styles.dataVencimentoText}>Vencimento: {item.dataVencimento}</Text>
+          </View>
+          <View style={{ alignItems: 'flex-end', flexDirection: 'row' }}>
+            <Text style={[styles.listCardValue, item.tipo === 'entrada' ? styles.verde : styles.vermelho, { marginRight: 12 }, item.pago && { color: '#94A3B8' }]}>
+              {item.tipo === 'entrada' ? '+ ' : '- '}R$ {Number(item.valor || 0).toFixed(2)}
+            </Text>
+            {Platform.OS === 'web' && (
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                <TouchableOpacity onPress={() => alternarPago(item.id)} style={{ padding: 6, backgroundColor: item.pago ? '#D1FAE5' : '#F1F5F9', borderRadius: 6 }}>
+                  <Feather name="check" size={14} color={item.pago ? '#10B981' : '#94A3B8'} />
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => alternarFixar(item.id)} style={{ padding: 6, backgroundColor: '#EFF6FF', borderRadius: 6 }}>
+                  <Feather name="bookmark" size={14} color="#3B82F6" />
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => abrirEdicao(item)} style={{ padding: 6, backgroundColor: '#FEF3C7', borderRadius: 6 }}>
+                  <Feather name="edit-2" size={14} color="#D97706" />
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => excluirTransacao(item.id)} style={{ padding: 6, backgroundColor: '#FEE2E2', borderRadius: 6 }}>
+                  <Feather name="trash-2" size={14} color="#DC2626" />
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        </TouchableOpacity>
+      );
+
+      if (Platform.OS === 'web') return <View key={item.id} style={styles.cardContainerGrouped}>{cardConteudo}</View>;
+
+      const renderRight = () => (<View style={styles.rightActions}><TouchableOpacity style={styles.btnEditar} onPress={() => abrirEdicao(item)}><Text style={styles.textoAcao}>✏️</Text></TouchableOpacity><TouchableOpacity style={styles.btnExcluir} onPress={() => excluirTransacao(item.id)}><Text style={styles.textoAcao}>🗑️</Text></TouchableOpacity></View>);
+      const renderLeft = () => (<View style={styles.leftActions}><TouchableOpacity style={[styles.btnFixar, {backgroundColor: '#10B981'}]} onPress={() => alternarPago(item.id)}><Text style={styles.textoAcao}>{item.pago ? 'Desmarcar' : '✅ Pagar'}</Text></TouchableOpacity></View>);
 
       return (
         <View key={item.id} style={styles.cardContainerGrouped}>
-          <View style={[
-            styles.listCardGrouped, 
-            item.pago && { borderLeftWidth: 4, borderLeftColor: '#10B981' }, 
-            { flexDirection: 'column', alignItems: 'stretch' }
-          ]}>
-            <TouchableOpacity activeOpacity={0.8} onPress={() => mostrarDetalhes(item)} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <View style={styles.listCardInfo}>
-                <Text style={styles.listCardTitle}>{item.descricao}</Text>
-                <Text style={styles.dataVencimentoText}>{item.dataCompra}</Text>
-                
-                {/* Etiqueta estilo WhatsApp Business para as contas pagas */}
-                {mostrarTag && (
-                  <View style={[styles.tagWpp, { backgroundColor: corCategoria }]}>
-                    <Text style={styles.tagWppTexto}>{item.categoria}</Text>
-                  </View>
-                )}
-              </View>
-              
-              <View style={{ alignItems: 'flex-end' }}>
-                <Text style={[styles.listCardValue, item.tipo === 'entrada' ? styles.verde : styles.vermelho]}>
-                  {item.tipo === 'entrada' ? '+ ' : '- '}R$ {item.valor.toFixed(2)}
-                </Text>
-              </View>
-            </TouchableOpacity>
-            
-            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 12, borderTopWidth: 1, borderTopColor: isDarkMode ? '#334155' : '#F1F5F9', paddingTop: 12 }}>
-              <TouchableOpacity onPress={() => alternarPago(item.id)} style={{ flexDirection: 'row', alignItems: 'center', marginRight: 15 }}>
-                <Feather name={item.pago ? "x-circle" : "check-circle"} size={14} color={item.pago ? "#94A3B8" : "#10B981"} />
-                <Text style={{ fontSize: 12, color: item.pago ? "#94A3B8" : "#10B981", marginLeft: 6, fontWeight: '600' }}>
-                  {item.pago ? "Desfazer" : "Dar Baixa"}
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity onPress={() => abrirEdicao(item)} style={{ flexDirection: 'row', alignItems: 'center', marginRight: 15 }}><Feather name="edit-2" size={14} color="#3B82F6" /><Text style={{ fontSize: 12, color: "#3B82F6", marginLeft: 6, fontWeight: '600' }}>Editar</Text></TouchableOpacity>
-              <TouchableOpacity onPress={() => excluirTransacao(item.id)} style={{ flexDirection: 'row', alignItems: 'center' }}><Feather name="trash-2" size={14} color="#EF4444" /><Text style={{ fontSize: 12, color: "#EF4444", marginLeft: 6, fontWeight: '600' }}>Apagar</Text></TouchableOpacity>
-            </View>
-          </View>
+          <Swipeable renderRightActions={renderRight} renderLeftActions={renderLeft} containerStyle={styles.swipeable}>{cardConteudo}</Swipeable>
         </View>
       );
     };
@@ -413,52 +737,143 @@ export default function App() {
     return (
       <ScrollView style={styles.extratoContainer} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
         <View style={styles.extratoHeader}>
-          <View><Text style={styles.extratoTitle}>Extrato</Text><Text style={styles.extratoSubtitle}>Movimentações do mês</Text></View>
-          <TouchableOpacity style={styles.btnExportar} onPress={() => Platform.OS === 'web' ? window.alert('Gerando PDF...') : Alert.alert('Exportar Extrato', `Gerando PDF...`)}><Feather name="file-text" size={18} color="#FFF" /><Text style={styles.btnExportarText}>Gerar PDF</Text></TouchableOpacity>
+          <View><Text style={styles.extratoTitle}>Extrato Agrupado</Text><Text style={styles.extratoSubtitle}>Movimentações organizadas</Text></View>
+          <TouchableOpacity style={styles.btnExportar} onPress={() => Platform.OS === 'web' ? window.alert('Gerando PDF...') : Alert.alert('Exportar Extrato', `Gerando PDF...`)}>
+            <Feather name="file-text" size={18} color="#FFF" /><Text style={styles.btnExportarText}>Gerar PDF</Text>
+          </TouchableOpacity>
         </View>
-        
         <View style={styles.extratoMonthSelector}>
-          <TouchableOpacity style={styles.monthPill} onPress={abrirSeletorMes}><Text style={styles.monthPillText}>{mesAtualNome} / {anoAtual}</Text><Feather name="chevron-down" size={16} color={iconColor} style={{ marginLeft: 5 }} /></TouchableOpacity>
+          <TouchableOpacity style={styles.monthPill} onPress={abrirSeletorMes}>
+            <Text style={styles.monthPillText}>{mesAtualNome} / {anoAtual}</Text>
+            <Feather name="chevron-down" size={16} color="#1E293B" style={{ marginLeft: 5 }} />
+          </TouchableOpacity>
         </View>
-        
         <View style={{ paddingHorizontal: 20, paddingBottom: 120, marginTop: 10 }}>
-          
-          <Text style={{ fontSize: 16, fontWeight: 'bold', color: isDarkMode ? '#F8FAFC' : '#1E293B', marginBottom: 15, marginTop: 5 }}>⏳ Pendentes</Text>
-          {gruposArray.length === 0 ? (
-            <Text style={styles.textoVazio}>Tudo em dia! Nenhuma pendência.</Text>
-          ) : (
-            gruposArray.map(grupo => {
-              const isExpandido = categoriasExpandidas[grupo.nome]; 
-              const saldoFinalCategoria = grupo.totalEntrada - grupo.totalSaida;
-              return (
-                <View key={grupo.nome} style={styles.grupoContainer}>
-                  <TouchableOpacity style={styles.grupoHeader} onPress={() => alternarCategoria(grupo.nome)} activeOpacity={0.8}>
-                    <View style={{flexDirection: 'row', alignItems: 'center'}}>
-                      <View style={[styles.catBolinha, { backgroundColor: grupo.cor }]} />
-                      <Text style={styles.grupoTitulo}>{grupo.nome}</Text>
-                      <Text style={styles.grupoQtd}>({grupo.transacoes.length})</Text>
-                    </View>
-                    <View style={{flexDirection: 'row', alignItems: 'center'}}>
-                      <Text style={[styles.grupoTotal, saldoFinalCategoria >= 0 ? styles.verde : styles.vermelho]}>R$ {Math.abs(saldoFinalCategoria).toFixed(2)}</Text>
-                      <Feather name={isExpandido ? "chevron-up" : "chevron-down"} size={20} color={isDarkMode ? '#64748B' : '#94A3B8'} style={{marginLeft: 10}} />
-                    </View>
-                  </TouchableOpacity>
-                  {isExpandido && (<View style={styles.grupoConteudo}>{grupo.transacoes.map(t => renderCardTransacao(t, false))}</View>)}
-                </View>
-              )
-            })
-          )}
+           {gruposArray.length === 0 ? (
+             <Text style={styles.textoVazio}>Nenhuma movimentação neste mês.</Text>
+           ) : (
+             gruposArray.map(grupo => {
+               const isExpandido = categoriasExpandidas[grupo.nome]; 
+               const saldoFinalCategoria = grupo.totalEntrada - grupo.totalSaida;
+               return (
+                  <View key={grupo.nome} style={styles.grupoContainer}>
+                     <TouchableOpacity style={styles.grupoHeader} onPress={() => alternarCategoria(grupo.nome)} activeOpacity={0.8}>
+                       <View style={{flexDirection: 'row', alignItems: 'center'}}>
+                         <View style={[styles.catBolinha, { backgroundColor: grupo.cor }]} />
+                         <Text style={styles.grupoTitulo}>{grupo.nome}</Text>
+                         <Text style={styles.grupoQtd}>({grupo.transacoes.length})</Text>
+                       </View>
+                       <View style={{flexDirection: 'row', alignItems: 'center'}}>
+                         <Text style={[styles.grupoTotal, saldoFinalCategoria >= 0 ? styles.verde : styles.vermelho, grupo.isPago && {color: '#10B981'}]}>R$ {Math.abs(saldoFinalCategoria).toFixed(2)}</Text>
+                         <Feather name={isExpandido ? "chevron-up" : "chevron-down"} size={20} color="#94A3B8" style={{marginLeft: 10}} />
+                       </View>
+                     </TouchableOpacity>
+                     {isExpandido && (<View style={styles.grupoConteudo}>{grupo.transacoes.map(t => renderCardTransacao(t))}</View>)}
+                  </View>
+               );
+             })
+           )}
+        </View>
+      </ScrollView>
+    );
+  };
 
-          <View style={{ marginTop: 30, borderTopWidth: 1, borderTopColor: isDarkMode ? '#334155' : '#E2E8F0', paddingTop: 20 }}>
-            <Text style={{ fontSize: 16, fontWeight: 'bold', color: isDarkMode ? '#94A3B8' : '#64748B', marginBottom: 15 }}>✅ Contas Pagas</Text>
-            {transacoesPagas.length === 0 ? (
-              <Text style={styles.textoVazio}>Nenhuma conta paga este mês.</Text>
-            ) : (
-              transacoesPagas.map(t => renderCardTransacao(t, true))
+  const renderVisaoAnual = () => {
+    const dados = gerarDadosAnuais(anoVisaoAnual); const totalReceitasAno = dados.reduce((acc, curr) => acc + curr.receitas, 0); const totalDespesasAno = dados.reduce((acc, curr) => acc + curr.despesas, 0); const saldoAno = totalReceitasAno - totalDespesasAno; const maxValorGrafico = Math.max(...dados.map(d => Math.max(d.receitas, d.despesas)), 1);
+    return (<View style={styles.extratoContainer}><View style={styles.extratoHeader}><View><Text style={styles.extratoTitle}>Visão Anual</Text><Text style={styles.extratoSubtitle}>Evolução financeira em {anoVisaoAnual}</Text></View></View><View style={styles.extratoMonthSelector}><View style={{ flexDirection: 'row', alignItems: 'center' }}><TouchableOpacity style={{ padding: 10 }} onPress={() => setAnoVisaoAnual(anoVisaoAnual - 1)}><Feather name="chevron-left" size={24} color="#1E293B" /></TouchableOpacity><Text style={{ fontSize: 20, fontWeight: 'bold', marginHorizontal: 15, color: '#1E293B' }}>{anoVisaoAnual}</Text><TouchableOpacity style={{ padding: 10 }} onPress={() => setAnoVisaoAnual(anoVisaoAnual + 1)}><Feather name="chevron-right" size={24} color="#1E293B" /></TouchableOpacity></View></View><View style={styles.extratoResumoBoxes}><View style={styles.extratoResumoItem}><Text style={styles.extratoResumoLabel}>Entradas Anuais</Text><Text style={[styles.extratoResumoValor, styles.verde]}>R$ {totalReceitasAno.toFixed(0)}</Text></View><View style={styles.extratoResumoItem}><Text style={styles.extratoResumoLabel}>Saídas Anuais</Text><Text style={[styles.extratoResumoValor, styles.vermelho]}>R$ {totalDespesasAno.toFixed(0)}</Text></View></View><View style={{ paddingHorizontal: 20, marginBottom: 15 }}><Text style={{ fontSize: 16, fontWeight: 'bold', color: '#1E293B', marginBottom: 5 }}>Balanço do Ano</Text><Text style={{ fontSize: 14, color: saldoAno >= 0 ? '#15803D' : '#B91C1C' }}>{saldoAno >= 0 ? 'Você economizou ' : 'Você gastou a mais '}R$ {Math.abs(saldoAno).toFixed(2)}</Text></View><View style={styles.graficoAnualContainer}><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 10, alignItems: 'flex-end', height: 220 }}>{dados.map((item, index) => { const heightRec = (item.receitas / maxValorGrafico) * 150; const heightDesp = (item.despesas / maxValorGrafico) * 150; return (<View key={index} style={styles.graficoMesColuna}><View style={styles.graficoBarrasContainer}><View style={[styles.graficoBarra, styles.bgVerde, { height: heightRec > 0 ? heightRec : 4 }]} /><View style={[styles.graficoBarra, styles.bgVermelho, { height: heightDesp > 0 ? heightDesp : 4 }]} /></View><Text style={styles.graficoMesLabel}>{item.mes}</Text></View>); })}</ScrollView></View><View style={styles.graficoLegenda}><View style={{flexDirection: 'row', alignItems: 'center', marginRight: 20}}><View style={[styles.catBolinha, styles.bgVerde]} /><Text style={{fontSize: 12, color: '#64748B'}}>Receitas</Text></View><View style={{flexDirection: 'row', alignItems: 'center'}}><View style={[styles.catBolinha, styles.bgVermelho]} /><Text style={{fontSize: 12, color: '#64748B'}}>Despesas</Text></View></View></View>);
+  };
+
+  const renderMetas = () => {
+    const totalGuardadoGeral = metas.reduce((acc, m) => acc + (m.valorAtual || 0), 0);
+    const metasOrdenadas = [...metas].sort((a, b) => {
+      if (a.fixado && !b.fixado) return -1;
+      if (!a.fixado && b.fixado) return 1;
+      return 0;
+    });
+
+    const renderCardMetaConteudo = (meta, porcentagem) => (
+      <View style={[styles.metaCard, meta.fixado && styles.cardFixado]}>
+        <View style={styles.metaCardHeader}>
+          <View style={{flexDirection: 'row', alignItems: 'center'}}>
+            {meta.fixado && <Text style={{ marginRight: 5 }}>📌</Text>}
+            <View style={{width: 14, height: 14, borderRadius: 7, backgroundColor: meta.cor, marginRight: 8}} />
+            <Text style={styles.metaCardTitle}>{meta.titulo}</Text>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <Text style={[styles.metaCardPercent, {color: meta.cor, marginRight: Platform.OS === 'web' ? 10 : 0}]}>{porcentagem.toFixed(0)}%</Text>
+            {Platform.OS === 'web' && (
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                <TouchableOpacity onPress={() => alternarFixarMeta(meta.id)} style={{ padding: 6, backgroundColor: '#EFF6FF', borderRadius: 6 }}>
+                  <Feather name="bookmark" size={14} color="#3B82F6" />
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => abrirEdicaoMeta(meta)} style={{ padding: 6, backgroundColor: '#FEF3C7', borderRadius: 6 }}>
+                  <Feather name="edit-2" size={14} color="#D97706" />
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => excluirMeta(meta.id)} style={{ padding: 6, backgroundColor: '#FEE2E2', borderRadius: 6 }}>
+                  <Feather name="trash-2" size={14} color="#DC2626" />
+                </TouchableOpacity>
+              </View>
             )}
           </View>
-
         </View>
+        
+        <View style={styles.metaTagsRow}>
+          <Text style={styles.metaTag}>{meta.categoria || 'Sem categoria'}</Text>
+          {meta.dataAlvo && <Text style={styles.metaTagCalendario}>📅 {meta.dataAlvo}</Text>}
+          <Text style={styles.metaTagPagamento}>{meta.origemConta || 'Conta'}</Text>
+          <Text style={styles.metaTag}>{meta.modalidade === 'parcelada' ? `Parcelado (${meta.qtdParcelas}x)` : 'À Vista'}</Text>
+          <Text style={styles.metaTag}>{meta.meioPagamento || 'Não definido'}</Text>
+        </View>
+
+        <View style={styles.metaValores}>
+          <Text style={styles.metaValorAtual}>R$ {(meta.valorAtual || 0).toFixed(2)}</Text>
+          <Text style={styles.metaValorAlvo}>de R$ {(meta.valorAlvo || 0).toFixed(2)}</Text>
+        </View>
+        <View style={styles.metaBarraFundo}>
+          <View style={[styles.metaBarraProgresso, { width: `${porcentagem}%`, backgroundColor: meta.cor }]} />
+        </View>
+        <View style={styles.metaAcoes}>
+          <TouchableOpacity style={styles.btnDepositarMeta} onPress={() => abrirDepositarMeta(meta)}>
+            <Text style={styles.btnDepositarMetaTexto}>Guardar Dinheiro</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+
+    return (
+      <ScrollView style={styles.scrollContent} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
+        <View style={styles.metasHeader}>
+          <Text style={styles.metasHeaderLabel}>Total Guardado</Text>
+          <Text style={styles.metasHeaderValor}>R$ {totalGuardadoGeral.toFixed(2)}</Text>
+          <TouchableOpacity style={styles.btnNovaMeta} onPress={() => setModalNovaMetaVisivel(true)}>
+            <Feather name="plus-circle" size={20} color="#FFF" />
+            <Text style={styles.btnNovaMetaTexto}>Criar Nova Meta</Text>
+          </TouchableOpacity>
+        </View>
+        
+        {metasOrdenadas.map((meta) => { 
+          const porcentagem = Math.min(((meta.valorAtual || 0) / (meta.valorAlvo || 1)) * 100, 100); 
+
+          if (Platform.OS === 'web') {
+            return (
+              <View key={meta.id} style={styles.metaCardWrapper}>
+                {renderCardMetaConteudo(meta, porcentagem)}
+              </View>
+            );
+          }
+
+          const renderRightMeta = () => (<View style={styles.rightActions}><TouchableOpacity style={styles.btnEditar} onPress={() => abrirEdicaoMeta(meta)}><Text style={styles.textoAcao}>✏️</Text></TouchableOpacity><TouchableOpacity style={styles.btnExcluir} onPress={() => excluirMeta(meta.id)}><Text style={styles.textoAcao}>🗑️</Text></TouchableOpacity></View>);
+          const renderLeftMeta = () => (<View style={styles.leftActions}><TouchableOpacity style={styles.btnFixar} onPress={() => alternarFixarMeta(meta.id)}><Text style={styles.textoAcao}>{meta.fixado ? 'Desfixar' : '📌 Fixar'}</Text></TouchableOpacity></View>);
+
+          return (
+            <View key={meta.id} style={styles.metaCardWrapper}>
+              <Swipeable renderRightActions={renderRightMeta} renderLeftActions={renderLeftMeta} containerStyle={styles.swipeable}>
+                {renderCardMetaConteudo(meta, porcentagem)}
+              </Swipeable>
+            </View>
+          ); 
+        })}
+        <View style={{height: 120}} />
       </ScrollView>
     );
   };
@@ -468,148 +883,34 @@ export default function App() {
       <View style={styles.perfilHeader}>
         <View style={styles.perfilAvatarGiga}><Feather name="user" size={45} color="#FFF" /></View>
         <Text style={styles.perfilNomeGiga}>{perfilNome}</Text>
-        <Text style={styles.perfilEmailGiga}>{perfilEmail || 'Sem e-mail conectado'}</Text>
+        <Text style={styles.perfilEmailGiga}>{perfilEmail}</Text>
       </View>
       <View style={styles.perfilSectionContainer}>
         <Text style={styles.perfilSectionTitle}>Minha Conta</Text>
         <TouchableOpacity style={styles.perfilOpcaoBtn} onPress={() => setModalEditarPerfilVisivel(true)}>
-          <View style={styles.perfilOpcaoLeft}>
-            <View style={[styles.perfilIconBox, { backgroundColor: isDarkMode ? '#1E3A8A' : '#EFF6FF' }]}><Feather name="edit-2" size={20} color={isDarkMode ? '#60A5FA' : '#3B82F6'} /></View>
-            <Text style={styles.perfilOpcaoTexto}>Editar Perfil</Text>
-          </View>
-          <Feather name="chevron-right" size={20} color={isDarkMode ? '#475569' : '#CBD5E1'} />
+          <View style={styles.perfilOpcaoLeft}><View style={[styles.perfilIconBox, { backgroundColor: '#EFF6FF' }]}><Feather name="edit-2" size={20} color="#3B82F6" /></View><Text style={styles.perfilOpcaoTexto}>Editar Perfil</Text></View><Feather name="chevron-right" size={20} color="#CBD5E1" />
         </TouchableOpacity>
         <TouchableOpacity style={styles.perfilOpcaoBtn} onPress={() => setModalSegurancaVisivel(true)}>
-          <View style={styles.perfilOpcaoLeft}>
-            <View style={[styles.perfilIconBox, { backgroundColor: isDarkMode ? '#7F1D1D' : '#FEF2F2' }]}><Feather name="shield" size={20} color={isDarkMode ? '#F87171' : '#EF4444'} /></View>
-            <Text style={styles.perfilOpcaoTexto}>Segurança e Senhas</Text>
-          </View>
-          <Feather name="chevron-right" size={20} color={isDarkMode ? '#475569' : '#CBD5E1'} />
+          <View style={styles.perfilOpcaoLeft}><View style={[styles.perfilIconBox, { backgroundColor: '#FEF2F2' }]}><Feather name="shield" size={20} color="#EF4444" /></View><Text style={styles.perfilOpcaoTexto}>Segurança e Senhas</Text></View><Feather name="chevron-right" size={20} color="#CBD5E1" />
         </TouchableOpacity>
       </View>
-      <View style={styles.perfilSectionContainer}>
-        <Text style={styles.perfilSectionTitle}>Aplicativo</Text>
-        <TouchableOpacity style={styles.perfilOpcaoBtn} onPress={toggleTema}>
-          <View style={styles.perfilOpcaoLeft}>
-            <View style={[styles.perfilIconBox, { backgroundColor: isDarkMode ? '#334155' : '#F1F5F9' }]}><Feather name="moon" size={20} color={iconColor} /></View>
-            <Text style={styles.perfilOpcaoTexto}>Modo Escuro</Text>
-          </View>
-          <Switch trackColor={{ false: "#CBD5E1", true: "#3B82F6" }} thumbColor="#FFFFFF" onValueChange={toggleTema} value={isDarkMode} />
-        </TouchableOpacity>
-      </View>
-      <TouchableOpacity style={styles.btnSair} onPress={handleLogout}>
-        <Feather name="log-out" size={20} color="#EF4444" />
-        <Text style={styles.btnSairTexto}>Sair do Aplicativo</Text>
+      <TouchableOpacity style={styles.btnSair} onPress={async () => { await supabase.auth.signOut(); }}>
+        <Feather name="log-out" size={20} color="#EF4444" /><Text style={styles.btnSairTexto}>Sair do Aplicativo</Text>
       </TouchableOpacity>
       <View style={{height: 100}} />
     </ScrollView>
   );
 
-  const renderVisaoAnual = () => {
-    const dados = gerarDadosAnuais(anoVisaoAnual); const totalReceitasAno = dados.reduce((acc, curr) => acc + curr.receitas, 0); const totalDespesasAno = dados.reduce((acc, curr) => acc + curr.despesas, 0); const saldoAno = totalReceitasAno - totalDespesasAno; const maxValorGrafico = Math.max(...dados.map(d => Math.max(d.receitas, d.despesas)), 1);
-    return (
-      <View style={styles.extratoContainer}>
-        <View style={styles.extratoHeader}>
-          <View><Text style={styles.extratoTitle}>Visão Anual</Text><Text style={styles.extratoSubtitle}>Evolução financeira em {anoVisaoAnual}</Text></View>
-        </View>
-        <View style={styles.extratoMonthSelector}>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <TouchableOpacity style={{ padding: 10 }} onPress={() => setAnoVisaoAnual(anoVisaoAnual - 1)}><Feather name="chevron-left" size={24} color={iconColor} /></TouchableOpacity>
-            <Text style={{ fontSize: 20, fontWeight: 'bold', marginHorizontal: 15, color: isDarkMode ? '#F8FAFC' : '#1E293B' }}>{anoVisaoAnual}</Text>
-            <TouchableOpacity style={{ padding: 10 }} onPress={() => setAnoVisaoAnual(anoVisaoAnual + 1)}><Feather name="chevron-right" size={24} color={iconColor} /></TouchableOpacity>
-          </View>
-        </View>
-        <View style={styles.extratoResumoBoxes}>
-          <View style={styles.extratoResumoItem}><Text style={styles.extratoResumoLabel}>Entradas Anuais</Text><Text style={[styles.extratoResumoValor, styles.verde]}>R$ {totalReceitasAno.toFixed(0)}</Text></View>
-          <View style={styles.extratoResumoItem}><Text style={styles.extratoResumoLabel}>Saídas Anuais</Text><Text style={[styles.extratoResumoValor, styles.vermelho]}>R$ {totalDespesasAno.toFixed(0)}</Text></View>
-        </View>
-        <View style={{ paddingHorizontal: 20, marginBottom: 15 }}>
-          <Text style={{ fontSize: 16, fontWeight: 'bold', color: isDarkMode ? '#F8FAFC' : '#1E293B', marginBottom: 5 }}>Balanço do Ano</Text>
-          <Text style={{ fontSize: 14, color: saldoAno >= 0 ? (isDarkMode ? '#34D399' : '#15803D') : (isDarkMode ? '#F87171' : '#B91C1C') }}>
-            {saldoAno >= 0 ? 'Você economizou ' : 'Você gastou a mais '}R$ {Math.abs(saldoAno).toFixed(2)}
-          </Text>
-        </View>
-        <View style={styles.graficoAnualContainer}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 10, alignItems: 'flex-end', height: 220 }}>
-            {dados.map((item, index) => { 
-              const heightRec = (item.receitas / maxValorGrafico) * 150; const heightDesp = (item.despesas / maxValorGrafico) * 150; 
-              return (
-                <View key={index} style={styles.graficoMesColuna}>
-                  <View style={styles.graficoBarrasContainer}>
-                    <View style={[styles.graficoBarra, styles.bgVerde, { height: heightRec > 0 ? heightRec : 4 }]} />
-                    <View style={[styles.graficoBarra, styles.bgVermelho, { height: heightDesp > 0 ? heightDesp : 4 }]} />
-                  </View>
-                  <Text style={styles.graficoMesLabel}>{item.mes}</Text>
-                </View>
-              ); 
-            })}
-          </ScrollView>
-        </View>
-        <View style={styles.graficoLegenda}>
-          <View style={{flexDirection: 'row', alignItems: 'center', marginRight: 20}}><View style={[styles.catBolinha, styles.bgVerde]} /><Text style={{fontSize: 12, color: isDarkMode ? '#94A3B8' : '#64748B'}}>Receitas</Text></View>
-          <View style={{flexDirection: 'row', alignItems: 'center'}}><View style={[styles.catBolinha, styles.bgVermelho]} /><Text style={{fontSize: 12, color: isDarkMode ? '#94A3B8' : '#64748B'}}>Despesas</Text></View>
-        </View>
-      </View>
-    );
-  };
-
-  const renderMetas = () => {
-    const totalGuardadoGeral = metas.reduce((acc, m) => acc + (m.valorAtual || 0), 0);
-    return (
-      <ScrollView style={styles.scrollContent} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
-        <View style={styles.metasHeader}>
-          <Text style={styles.metasHeaderLabel}>Total Guardado</Text>
-          <Text style={styles.metasHeaderValor}>R$ {totalGuardadoGeral.toFixed(2)}</Text>
-          <TouchableOpacity style={styles.btnNovaMeta} onPress={() => setModalNovaMetaVisivel(true)}><Feather name="plus-circle" size={20} color="#FFF" /><Text style={styles.btnNovaMetaTexto}>Criar Nova Meta</Text></TouchableOpacity>
-        </View>
-        {metas.map((meta) => { 
-          const porcentagem = Math.min(((meta.valorAtual || 0) / (meta.valorAlvo || 1)) * 100, 100); 
-          return (
-            <View key={meta.id} style={styles.metaCardWrapper}>
-              <View style={styles.metaCard}>
-                <View style={styles.metaCardHeader}>
-                  <View style={{flexDirection: 'row', alignItems: 'center'}}><View style={{width: 14, height: 14, borderRadius: 7, backgroundColor: meta.cor, marginRight: 8}} /><Text style={styles.metaCardTitle}>{meta.titulo}</Text></View>
-                  <Text style={[styles.metaCardPercent, {color: meta.cor}]}>{porcentagem.toFixed(0)}%</Text>
-                </View>
-                <View style={styles.metaTagsRow}>
-                  <Text style={styles.metaTag}>{meta.categoria || 'Sem categoria'}</Text>
-                  {meta.dataAlvo && <Text style={styles.metaTagCalendario}>📅 {meta.dataAlvo}</Text>}
-                  <Text style={styles.metaTagPagamento}>{meta.origemConta || 'Conta'}</Text>
-                  <Text style={styles.metaTag}>{meta.modalidade === 'parcelada' ? `Parcelado (${meta.qtdParcelas}x)` : 'À Vista'}</Text>
-                  <Text style={styles.metaTag}>{meta.meioPagamento || 'Não definido'}</Text>
-                </View>
-                <View style={styles.metaValores}>
-                  <Text style={styles.metaValorAtual}>R$ {(meta.valorAtual || 0).toFixed(2)}</Text>
-                  <Text style={styles.metaValorAlvo}>de R$ {(meta.valorAlvo || 0).toFixed(2)}</Text>
-                </View>
-                <View style={styles.metaBarraFundo}>
-                  <View style={[styles.metaBarraProgresso, { width: `${porcentagem}%`, backgroundColor: meta.cor }]} />
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 15, borderTopWidth: 1, borderTopColor: isDarkMode ? '#334155' : '#E2E8F0', paddingTop: 15 }}>
-                  <View style={{ flexDirection: 'row' }}>
-                    <TouchableOpacity onPress={() => abrirEdicaoMeta(meta)} style={{ paddingRight: 15 }}><Feather name="edit-2" size={16} color="#3B82F6" /></TouchableOpacity>
-                    <TouchableOpacity onPress={() => excluirMeta(meta.id)}><Feather name="trash-2" size={16} color="#EF4444" /></TouchableOpacity>
-                  </View>
-                  <TouchableOpacity style={styles.btnDepositarMeta} onPress={() => abrirDepositarMeta(meta)}><Text style={styles.btnDepositarMetaTexto}>Guardar Dinheiro</Text></TouchableOpacity>
-                </View>
-              </View>
-            </View>
-          ); 
-        })}
-        <View style={{height: 120}} />
-      </ScrollView>
-    );
-  };
-
   return (
-    <View style={[styles.container, { backgroundColor: isDarkMode ? '#1E293B' : '#F1F5F9' }]}>
-      <StatusBar style={isDarkMode ? "light" : "dark"} backgroundColor={isDarkMode ? '#1E293B' : '#F1F5F9'} />
-      <SafeAreaView style={[styles.container, { backgroundColor: isDarkMode ? '#1E293B' : '#F1F5F9' }]}>
+    <GestureHandlerRootView style={styles.container}>
+      <SafeAreaView style={styles.container}>
         
         <View style={styles.topBar}>
-          <TouchableOpacity onPress={() => setMenuAberto(true)} style={styles.topBarIcon}><Feather name="menu" size={28} color={iconColor} /></TouchableOpacity>
+          <TouchableOpacity onPress={() => setMenuAberto(true)} style={styles.topBarIcon}><Feather name="menu" size={28} color="#1E293B" /></TouchableOpacity>
           <Text style={styles.topBarTitle}>{getTopBarTitle()}</Text>
-          <TouchableOpacity onPress={lerNotificacao} style={styles.topBarIcon}><View><Feather name="bell" size={24} color={iconColor} />{temNotificacao && <View style={styles.notificationBadge} />}</View></TouchableOpacity>
+          <TouchableOpacity onPress={lerNotificacao} style={styles.topBarIcon}>
+            <View><Feather name="bell" size={24} color="#1E293B" />{temNotificacao && <View style={styles.notificationBadge} />}</View>
+          </TouchableOpacity>
         </View>
 
         {abaAtual === 'dashboard' && renderDashboard()}
@@ -619,47 +920,101 @@ export default function App() {
         {abaAtual === 'metas' && renderMetas()}
 
         <View style={styles.bottomNav}>
-          <TouchableOpacity style={styles.navItem} onPress={() => setAbaAtual('dashboard')}><Feather name="home" size={24} color={abaAtual === 'dashboard' ? '#3B82F6' : (isDarkMode ? '#64748B' : '#94A3B8')} /><Text style={[styles.navText, abaAtual === 'dashboard' && styles.navTextAtivo]}>Início</Text></TouchableOpacity>
-          <TouchableOpacity style={styles.navItem} onPress={() => setAbaAtual('extrato')}><Feather name="list" size={24} color={abaAtual === 'extrato' ? '#3B82F6' : (isDarkMode ? '#64748B' : '#94A3B8')} /><Text style={[styles.navText, abaAtual === 'extrato' && styles.navTextAtivo]}>Extrato</Text></TouchableOpacity>
+          <TouchableOpacity style={styles.navItem} onPress={() => setAbaAtual('dashboard')}><Feather name="home" size={24} color={abaAtual === 'dashboard' ? '#3B82F6' : '#94A3B8'} /><Text style={[styles.navText, abaAtual === 'dashboard' && styles.navTextAtivo]}>Início</Text></TouchableOpacity>
+          <TouchableOpacity style={styles.navItem} onPress={() => setAbaAtual('extrato')}><Feather name="list" size={24} color={abaAtual === 'extrato' ? '#3B82F6' : '#94A3B8'} /><Text style={[styles.navText, abaAtual === 'extrato' && styles.navTextAtivo]}>Extrato</Text></TouchableOpacity>
           <View style={styles.fabWrapper}><TouchableOpacity style={styles.fabBtn} onPress={() => setMenuAdicionarVisivel(true)}><Feather name="plus" size={32} color="#FFF" /></TouchableOpacity></View>
-          <TouchableOpacity style={styles.navItem} onPress={() => setAbaAtual('metas')}><Feather name="target" size={24} color={abaAtual === 'metas' ? '#3B82F6' : (isDarkMode ? '#64748B' : '#94A3B8')} /><Text style={[styles.navText, abaAtual === 'metas' && styles.navTextAtivo]}>Metas</Text></TouchableOpacity>
-          <TouchableOpacity style={styles.navItem} onPress={() => setAbaAtual('perfil')}><Feather name="user" size={24} color={abaAtual === 'perfil' ? '#3B82F6' : (isDarkMode ? '#64748B' : '#94A3B8')} /><Text style={[styles.navText, abaAtual === 'perfil' && styles.navTextAtivo]}>Perfil</Text></TouchableOpacity>
+          <TouchableOpacity style={styles.navItem} onPress={() => setAbaAtual('metas')}><Feather name="target" size={24} color={abaAtual === 'metas' ? '#3B82F6' : '#94A3B8'} /><Text style={[styles.navText, abaAtual === 'metas' && styles.navTextAtivo]}>Metas</Text></TouchableOpacity>
+          <TouchableOpacity style={styles.navItem} onPress={() => setAbaAtual('perfil')}><Feather name="user" size={24} color={abaAtual === 'perfil' ? '#3B82F6' : '#94A3B8'} /><Text style={[styles.navText, abaAtual === 'perfil' && styles.navTextAtivo]}>Perfil</Text></TouchableOpacity>
         </View>
+
+        <Modal animationType="slide" transparent={true} visible={modalImportarVisivel} onRequestClose={() => setModalImportarVisivel(false)}>
+          <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.modalFundo}>
+            <View style={[styles.modalConteudo, { maxHeight: '90%' }]}>
+              <View style={styles.modalCabecalho}>
+                <Text style={styles.modalTitulo}>Importador Inteligente de Extrato</Text>
+                <TouchableOpacity onPress={() => setModalImportarVisivel(false)}><Text style={styles.modalFechar}>X</Text></TouchableOpacity>
+              </View>
+              <Text style={styles.label}>Cole o seu extrato no formato exato:</Text>
+              <Text style={{ fontSize: 11, color: '#64748B', marginBottom: 8, fontStyle: 'italic' }}>
+                Data da Compra ; Descrição ; Parcela (01/02) ; Valor Parcela ; Valor Total{"\n"}
+                Ex: 23/10; RD SAUDE ONLINE; 01/02; R$ 64,48; R$ 128,96
+              </Text>
+              <TextInput 
+                style={[styles.input, { height: 120, textAlignVertical: 'top', fontSize: 13 }]} 
+                multiline={true} placeholder="Cole as linhas aqui..." value={conteudoCsvInput} onChangeText={setConteudoCsvInput} 
+              />
+              <TouchableOpacity style={[styles.botaoSalvar, { backgroundColor: '#10B981', marginTop: 10 }]} onPress={() => processarTextoCsv(conteudoCsvInput)}>
+                <Text style={styles.textoBotaoSalvar}>Processar e Salvar na Nuvem</Text>
+              </TouchableOpacity>
+              {transacoesPreview.length > 0 && (
+                <View style={{ marginTop: 15, flex: 1 }}>
+                  <Text style={[styles.label, { color: '#10B981', fontWeight: 'bold' }]}>Prévia Inteligente ({transacoesPreview.length} parcelas):</Text>
+                  <ScrollView style={{ maxHeight: 180, backgroundColor: '#F1F5F9', borderRadius: 10, padding: 10 }}>
+                    {transacoesPreview.map((item, i) => (
+                      <View key={i} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#E2E8F0' }}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 13, fontWeight: 'bold', color: '#1E293B' }}>{item.descricao}</Text>
+                          <Text style={{ fontSize: 11, color: '#64748B' }}>📅 Compra: {item.dataCompra} • Venc: {item.dataVencimento}</Text>
+                        </View>
+                        <View style={{ alignItems: 'flex-end', justifyContent: 'center' }}>
+                          <Text style={{ fontSize: 13, fontWeight: 'bold', color: item.tipo === 'entrada' ? '#15803D' : '#B91C1C' }}>
+                            {item.tipo === 'entrada' ? '+ ' : '- '}R$ {item.valor.toFixed(2)}
+                          </Text>
+                        </View>
+                      </View>
+                    ))}
+                  </ScrollView>
+                  <TouchableOpacity style={[styles.botaoSalvar, { marginTop: 15 }]} onPress={confirmarImportacaoLote}>
+                    <Text style={styles.textoBotaoSalvar}>Confirmar e Inserir no Extrato</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </View>
+          </KeyboardAvoidingView>
+        </Modal>
 
         <Modal animationType="slide" transparent={true} visible={modalNovaMetaVisivel} onRequestClose={fecharModalMeta}>
           <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.modalFundo}>
             <View style={styles.modalConteudo}>
-              <View style={styles.modalCabecalho}><Text style={styles.modalTitulo}>{idEditandoMeta ? 'Editar Meta' : 'Planejar Compra'}</Text><TouchableOpacity onPress={fecharModalMeta}><Text style={styles.modalFechar}>X</Text></TouchableOpacity></View>
+              <View style={styles.modalCabecalho}>
+                <Text style={styles.modalTitulo}>{idEditandoMeta ? 'Editar Meta' : 'Planejar Compra'}</Text>
+                <TouchableOpacity onPress={fecharModalMeta}><Text style={styles.modalFechar}>X</Text></TouchableOpacity>
+              </View>
               <ScrollView showsVerticalScrollIndicator={false}>
                 <Text style={styles.label}>O que você quer alcançar/comprar?</Text>
-                <TextInput style={styles.input} placeholder="Ex: Tênis de Corrida..." placeholderTextColor={isDarkMode ? '#64748B' : '#94A3B8'} value={novaMetaTitulo} onChangeText={setNovaMetaTitulo} />
+                <TextInput style={styles.input} placeholder="Ex: Tênis de Corrida..." value={novaMetaTitulo} onChangeText={setNovaMetaTitulo} />
                 <Text style={styles.label}>Categoria do Objetivo</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.listaCategorias}>
                   {categorias.map((cat) => (
                     <TouchableOpacity key={cat.id} style={[styles.pillCategoria, novaMetaCategoria === cat.nome && styles.pillCategoriaAtiva]} onPress={() => setNovaMetaCategoria(cat.nome)}>
-                      <View style={{flexDirection: 'row', alignItems: 'center'}}><View style={{width: 8, height: 8, borderRadius: 4, backgroundColor: cat.cor, marginRight: 6}} /><Text style={[styles.textoPill, novaMetaCategoria === cat.nome && styles.textoBranco]}>{cat.nome}</Text></View>
+                      <View style={{flexDirection: 'row', alignItems: 'center'}}><Text style={[styles.textoPill, novaMetaCategoria === cat.nome && styles.textoBranco]}>{cat.nome}</Text></View>
                     </TouchableOpacity>
                   ))}
                 </ScrollView>
                 <View style={styles.linhaDupla}>
-                  <View style={{width: '48%'}}><Text style={styles.label}>Como pretende pagar?</Text><View style={styles.linhaBotoesOpcao}><TouchableOpacity style={[styles.opcaoBtn, novaMetaModalidade === 'a_vista' && styles.opcaoBtnAtivo]} onPress={() => setNovaMetaModalidade('a_vista')}><Text style={[styles.textoOpcao, novaMetaModalidade === 'a_vista' && styles.textoBranco]}>À Vista</Text></TouchableOpacity><TouchableOpacity style={[styles.opcaoBtn, novaMetaModalidade === 'parcelada' && styles.opcaoBtnAtivo]} onPress={() => setNovaMetaModalidade('parcelada')}><Text style={[styles.textoOpcao, novaMetaModalidade === 'parcelada' && styles.textoBranco]}>Parcelado</Text></TouchableOpacity></View></View>
-                  <View style={{width: '48%'}}><Text style={styles.label}>Data Planejada 📅</Text><TouchableOpacity style={styles.inputDataBtn} onPress={() => abrirCalendario('meta_alvo')}><Text style={styles.inputDataTexto}>{novaMetaDataAlvo || 'Selecione'}</Text></TouchableOpacity></View>
+                  <View style={{width: '48%'}}>
+                     <Text style={styles.label}>Como pretende pagar?</Text>
+                     <View style={styles.linhaBotoesOpcao}>
+                       <TouchableOpacity style={[styles.opcaoBtn, novaMetaModalidade === 'a_vista' && styles.opcaoBtnAtivo]} onPress={() => setNovaMetaModalidade('a_vista')}><Text style={[styles.textoOpcao, novaMetaModalidade === 'a_vista' && styles.textoBranco]}>À Vista</Text></TouchableOpacity>
+                       <TouchableOpacity style={[styles.opcaoBtn, novaMetaModalidade === 'parcelada' && styles.opcaoBtnAtivo]} onPress={() => setNovaMetaModalidade('parcelada')}><Text style={[styles.textoOpcao, novaMetaModalidade === 'parcelada' && styles.textoBranco]}>Parcelado</Text></TouchableOpacity>
+                     </View>
+                  </View>
+                  <View style={{width: '48%'}}>
+                     <Text style={styles.label}>Data Planejada 📅</Text>
+                     <TouchableOpacity style={styles.inputDataBtn} onPress={() => abrirCalendario('meta_alvo')}><Text style={styles.inputDataTexto}>{novaMetaDataAlvo || 'Selecione'}</Text></TouchableOpacity>
+                  </View>
                 </View>
-                {novaMetaModalidade === 'parcelada' && (<View style={{marginTop: 10}}><Text style={styles.label}>Em quantas vezes?</Text><TextInput style={styles.input} placeholder="Ex: 12" placeholderTextColor={isDarkMode ? '#64748B' : '#94A3B8'} keyboardType="numeric" value={novaMetaQtdParcelas} onChangeText={setNovaMetaQtdParcelas} /></View>)}
-                <Text style={styles.label}>Origem do Dinheiro</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.listaCategorias}>
-                  {contasOrigem.map((conta) => (<TouchableOpacity key={conta} style={[styles.pillCategoria, novaMetaOrigemConta === conta && {backgroundColor: '#3B82F6'}]} onPress={() => setNovaMetaOrigemConta(conta)}><Text style={[styles.textoPill, novaMetaOrigemConta === conta && styles.textoBranco]}>{conta}</Text></TouchableOpacity>))}
-                </ScrollView>
-                <Text style={styles.label}>Meio de Pagamento</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.listaCategorias}>
-                  {meiosPagamento.map((meio) => (<TouchableOpacity key={meio} style={[styles.pillCategoria, novaMetaMeioPagamento === meio && styles.pillCategoriaAtiva]} onPress={() => setNovaMetaMeioPagamento(meio)}><Text style={[styles.textoPill, novaMetaMeioPagamento === meio && styles.textoBranco]}>{meio}</Text></TouchableOpacity>))}
-                </ScrollView>
                 <View style={styles.linhaDupla}>
-                  <View style={idEditandoMeta ? {width: '48%'} : {width: '100%'}}><Text style={styles.label}>Valor Alvo Total (R$)</Text><TextInput style={styles.input} placeholder="0.00" placeholderTextColor={isDarkMode ? '#64748B' : '#94A3B8'} keyboardType="numeric" value={novaMetaAlvo} onChangeText={setNovaMetaAlvo} /></View>
-                  {idEditandoMeta && (<View style={{width: '48%'}}><Text style={styles.label}>Valor Atual Guardado</Text><TextInput style={styles.input} placeholder="0.00" placeholderTextColor={isDarkMode ? '#64748B' : '#94A3B8'} keyboardType="numeric" value={novaMetaValorAtual} onChangeText={setNovaMetaValorAtual} /></View>)}
+                  <View style={idEditandoMeta ? {width: '48%'} : {width: '100%'}}>
+                    <Text style={styles.label}>Valor Alvo Total (R$)</Text>
+                    <TextInput style={styles.input} placeholder="0.00" keyboardType="numeric" value={novaMetaAlvo} onChangeText={setNovaMetaAlvo} />
+                  </View>
+                  {idEditandoMeta && (
+                    <View style={{width: '48%'}}><Text style={styles.label}>Valor Atual Guardado</Text><TextInput style={styles.input} placeholder="0.00" keyboardType="numeric" value={novaMetaValorAtual} onChangeText={setNovaMetaValorAtual} /></View>
+                  )}
                 </View>
                 <TouchableOpacity style={styles.botaoSalvar} onPress={salvarMeta}><Text style={styles.textoBotaoSalvar}>{idEditandoMeta ? 'Atualizar Meta' : 'Criar Meta'}</Text></TouchableOpacity>
-                <View style={{height: 40}} />
+                <View style={{height: 40}} /> 
               </ScrollView>
             </View>
           </KeyboardAvoidingView>
@@ -670,14 +1025,8 @@ export default function App() {
             <View style={styles.modalConteudo}>
               <View style={styles.modalCabecalho}><Text style={styles.modalTitulo}>Guardar Dinheiro</Text><TouchableOpacity onPress={() => {setModalDepositarVisivel(false); setValorDeposito('');}}><Text style={styles.modalFechar}>X</Text></TouchableOpacity></View>
               <Text style={styles.labelPequeno}>Destino: {metaSelecionada?.titulo}</Text>
-              <Text style={styles.label}>Qual valor você quer depositar?</Text>
-              <TextInput style={[styles.input, {marginBottom: 15}]} placeholder="0.00" placeholderTextColor={isDarkMode ? '#64748B' : '#94A3B8'} keyboardType="numeric" value={valorDeposito} onChangeText={setValorDeposito} />
-              <Text style={styles.labelPequeno}>De onde vem o dinheiro?</Text>
-              <View style={[styles.linhaBotoesOpcao, {marginBottom: 10}]}>
-                <TouchableOpacity style={[styles.opcaoBtn, origemDeposito === 'carteira' && styles.opcaoBtnAtivo]} onPress={() => setOrigemDeposito('carteira')}><Text style={[styles.textoOpcao, origemDeposito === 'carteira' && styles.textoBranco]}>Da Minha Carteira</Text></TouchableOpacity>
-                <TouchableOpacity style={[styles.opcaoBtn, origemDeposito === 'externo' && styles.opcaoBtnAtivo]} onPress={() => setOrigemDeposito('externo')}><Text style={[styles.textoOpcao, origemDeposito === 'externo' && styles.textoBranco]}>Dinheiro Externo</Text></TouchableOpacity>
-              </View>
-              {origemDeposito === 'carteira' && (<Text style={styles.calculoParcelaTexto}>💡 Isso vai gerar uma Despesa automática na conta base.</Text>)}
+              <Text style={styles.label}>Qual valor quer depositar?</Text>
+              <TextInput style={[styles.input, {marginBottom: 15}]} placeholder="0.00" keyboardType="numeric" value={valorDeposito} onChangeText={setValorDeposito} />
               <TouchableOpacity style={[styles.botaoSalvar, {marginTop: 15}]} onPress={depositarNaMeta}><Text style={styles.textoBotaoSalvar}>Confirmar Depósito</Text></TouchableOpacity>
             </View>
           </KeyboardAvoidingView>
@@ -686,43 +1035,36 @@ export default function App() {
         <Modal animationType="slide" transparent={true} visible={modalVisivel} onRequestClose={fecharModal}>
           <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.modalFundo}>
             <View style={styles.modalConteudo}>
-              <View style={styles.modalCabecalho}><Text style={styles.modalTitulo}>{idEditando ? 'Editar' : 'Novo Registro'}</Text><TouchableOpacity onPress={fecharModal}><Text style={styles.modalFechar}>X</Text></TouchableOpacity></View>
+              <View style={styles.modalCabecalho}><Text style={styles.modalTitulo}>{idEditando ? 'Editar Lançamento' : 'Novo Lançamento'}</Text><TouchableOpacity onPress={fecharModal}><Text style={styles.modalFechar}>X</Text></TouchableOpacity></View>
               <ScrollView showsVerticalScrollIndicator={false}>
                 {novoTipo === 'saida' && ( 
                   <View style={{ marginTop: 5, marginBottom: 15 }}>
-                    <Text style={styles.labelPequeno}>Forma de Pagamento:</Text>
                     <View style={styles.linhaBotoesOpcao}>
                       <TouchableOpacity style={[styles.opcaoBtn, novaModalidade === 'a_vista' && styles.opcaoBtnAtivo]} onPress={() => setNovaModalidade('a_vista')}><Text style={[styles.textoOpcao, novaModalidade === 'a_vista' && styles.textoBranco]}>À Vista</Text></TouchableOpacity>
                       <TouchableOpacity style={[styles.opcaoBtn, novaModalidade === 'parcelada' && styles.opcaoBtnAtivo]} onPress={() => setNovaModalidade('parcelada')}><Text style={[styles.textoOpcao, novaModalidade === 'parcelada' && styles.textoBranco]}>Parcelado</Text></TouchableOpacity>
-                      <TouchableOpacity style={[styles.opcaoBtn, novaModalidade === 'fixa' && styles.opcaoBtnAtivo]} onPress={() => setNovaModalidade('fixa')}><Text style={[styles.textoOpcao, novaModalidade === 'fixa' && styles.textoBranco]}>Fixa Mensal</Text></TouchableOpacity>
+                      <TouchableOpacity style={[styles.opcaoBtn, novaModalidade === 'fixa' && styles.opcaoBtnAtivo]} onPress={() => setNovaModalidade('fixa')}><Text style={[styles.textoOpcao, novaModalidade === 'fixa' && styles.textoBranco]}>Mensal</Text></TouchableOpacity>
                     </View>
                   </View>
                 )}
-                
-                {novoTipo === 'saida' && (
-                  <View style={{ marginBottom: 15, padding: 15, backgroundColor: isDarkMode ? '#334155' : '#F1F5F9', borderRadius: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <View style={{flexDirection: 'row', alignItems: 'center'}}>
-                      <Feather name="refresh-ccw" size={20} color={iconColor} style={{marginRight: 10}} />
-                      <View>
-                        <Text style={{fontSize: 14, fontWeight: '600', color: isDarkMode ? '#F8FAFC' : '#1E293B'}}>Gerar Reembolso Futuro</Text>
-                        <Text style={{fontSize: 11, color: isDarkMode ? '#94A3B8' : '#64748B', marginTop: 2}}>Cria receita no mês que vem</Text>
-                      </View>
-                    </View>
-                    <Switch trackColor={{ false: "#CBD5E1", true: "#3B82F6" }} thumbColor="#FFFFFF" onValueChange={() => setGerarReembolso(!gerarReembolso)} value={gerarReembolso} />
-                  </View>
-                )}
-
                 <Text style={styles.label}>O que foi?</Text>
-                <TextInput style={styles.input} placeholder={novoTipo === 'entrada' ? "Ex: Salário, Venda..." : "Ex: Mercado, Uber..."} placeholderTextColor={isDarkMode ? '#64748B' : '#94A3B8'} value={novaDescricao} onChangeText={setNovaDescricao} />
+                <TextInput style={styles.input} placeholder={novoTipo === 'entrada' ? "Ex: Salário..." : "Ex: Mercado..."} value={novaDescricao} onChangeText={setNovaDescricao} />
                 <Text style={styles.label}>Categoria</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.listaCategorias}>
-                  {categorias.map((cat) => (<TouchableOpacity key={cat.id} style={[styles.pillCategoria, novaCategoriaForm === cat.nome && styles.pillCategoriaAtiva]} onPress={() => setNovaCategoriaForm(cat.nome)}><View style={{flexDirection: 'row', alignItems: 'center'}}><View style={{width: 8, height: 8, borderRadius: 4, backgroundColor: cat.cor, marginRight: 6}} /><Text style={[styles.textoPill, novaCategoriaForm === cat.nome && styles.textoBranco]}>{cat.nome}</Text></View></TouchableOpacity>))}
+                  {categorias.map((cat) => (
+                    <TouchableOpacity key={cat.id} style={[styles.pillCategoria, novaCategoriaForm === cat.nome && styles.pillCategoriaAtiva]} onPress={() => setNovaCategoriaForm(cat.nome)}>
+                      <Text style={[styles.textoPill, novaCategoriaForm === cat.nome && styles.textoBranco]}>{cat.nome}</Text>
+                    </TouchableOpacity>
+                  ))}
                 </ScrollView>
                 <View style={styles.linhaDupla}>
-                  <View style={novaModalidade === 'parcelada' && novoTipo === 'saida' ? { width: '58%' } : { width: '100%' }}><Text style={styles.label}>{novaModalidade === 'parcelada' && novoTipo === 'saida' ? 'Valor Total (R$)' : 'Valor (R$)'}</Text><TextInput style={styles.input} placeholder="0.00" placeholderTextColor={isDarkMode ? '#64748B' : '#94A3B8'} keyboardType="numeric" value={novoValor} onChangeText={setNovoValor} /></View>
-                  {novaModalidade === 'parcelada' && novoTipo === 'saida' && (<View style={{ width: '38%' }}><Text style={styles.label}>Parcelas</Text><TextInput style={styles.input} placeholder="Ex: 3" placeholderTextColor={isDarkMode ? '#64748B' : '#94A3B8'} keyboardType="numeric" value={qtdParcelas} onChangeText={setQtdParcelas} /></View>)}
+                  <View style={novaModalidade === 'parcelada' && novoTipo === 'saida' ? { width: '58%' } : { width: '100%' }}>
+                    <Text style={styles.label}>{novaModalidade === 'parcelada' && novoTipo === 'saida' ? 'Valor Total (R$)' : 'Valor (R$)'}</Text>
+                    <TextInput style={styles.input} placeholder="0.00" keyboardType="numeric" value={novoValor} onChangeText={setNovoValor} />
+                  </View>
+                  {novaModalidade === 'parcelada' && novoTipo === 'saida' && (
+                    <View style={{ width: '38%' }}><Text style={styles.label}>Parcelas</Text><TextInput style={styles.input} placeholder="Ex: 3" keyboardType="numeric" value={qtdParcelas} onChangeText={setQtdParcelas} /></View>
+                  )}
                 </View>
-                {novaModalidade === 'parcelada' && novoTipo === 'saida' && novoValor !== '' && (<Text style={styles.calculoParcelaTexto}>💡 {qtdParcelas || 2}x de R$ {(parseFloat(novoValor.replace(',', '.') || 0) / (parseInt(qtdParcelas, 10) || 2)).toFixed(2)} por mês</Text>)}
                 {novoTipo === 'saida' ? (
                   novaModalidade === 'fixa' ? (
                     <View style={styles.avisoFixaContainer}><Text style={styles.avisoFixaTexto}>💡 A despesa começará automaticamente em {nomesMeses[mesSelecionado.split('/')[0]]}/{mesSelecionado.split('/')[1]}</Text></View>
@@ -741,19 +1083,7 @@ export default function App() {
           </KeyboardAvoidingView>
         </Modal>
 
-        <Modal visible={menuAdicionarVisivel} transparent={true} animationType="slide" onRequestClose={() => setMenuAdicionarVisivel(false)}>
-          <TouchableOpacity style={styles.modalAdicionarOverlay} activeOpacity={1} onPress={() => setMenuAdicionarVisivel(false)}>
-            <View style={styles.menuAdicionarContent}>
-              <View style={styles.menuAdicionarHeader}><Text style={styles.menuAdicionarTitle}>O que deseja registrar?</Text></View>
-              <View style={styles.menuAdicionarBotoes}>
-                <TouchableOpacity style={styles.menuAdicionarOpcao} onPress={() => escolherTipoTransacao('saida')}><View style={[styles.iconBoxAdicionar, { backgroundColor: isDarkMode ? '#7F1D1D' : '#FEF2F2' }]}><Feather name="arrow-down" size={28} color={isDarkMode ? '#F87171' : '#B91C1C'} /></View><Text style={styles.menuAdicionarTexto}>Despesa</Text></TouchableOpacity>
-                <TouchableOpacity style={styles.menuAdicionarOpcao} onPress={() => escolherTipoTransacao('entrada')}><View style={[styles.iconBoxAdicionar, { backgroundColor: isDarkMode ? '#064E3B' : '#F0FDF4' }]}><Feather name="arrow-up" size={28} color={isDarkMode ? '#34D399' : '#15803D'} /></View><Text style={styles.menuAdicionarTexto}>Receita</Text></TouchableOpacity>
-              </View>
-            </View>
-          </TouchableOpacity>
-        </Modal>
-
-        <Modal animationType="fade" transparent={true} visible={calendarioVisivel} onRequestClose={() => setCalendarioVisivel(false)}>
+        <Modal visible={calendarioVisivel} transparent={true} animationType="fade" onRequestClose={() => setCalendarioVisivel(false)}>
           <View style={styles.calendarioOverlay}>
             <View style={styles.calendarioBox}>
               <View style={styles.calTopo}>
@@ -761,69 +1091,53 @@ export default function App() {
                 <Text style={styles.calTitulo}>{nomesMeses[calMes.toString().padStart(2, '0')]} {calAno}</Text>
                 <TouchableOpacity onPress={() => setCalMes(calMes === 12 ? 1 : calMes + 1)}><Text style={styles.calSeta}>{'>'}</Text></TouchableOpacity>
               </View>
-              <View style={styles.gridDias}>
-                {arrayDias.map((dia) => (<TouchableOpacity key={dia} style={styles.diaItem} onPress={() => selecionarDia(dia)}><Text style={styles.diaTexto}>{dia}</Text></TouchableOpacity>))}
-              </View>
+              <View style={styles.gridDiasSemana}>{arrayDiasSemana.map(d => <Text key={d} style={styles.diaSemanaTexto}>{d}</Text>)}</View>
+              <View style={styles.gridDias}>{arrayDiasCompletos.map((diaItem, idx) => {if (typeof diaItem === 'string') return <View key={idx} style={styles.diaItem} />;return <TouchableOpacity key={idx} style={styles.diaItem} onPress={() => selecionarDia(diaItem)}><Text style={styles.diaTexto}>{diaItem}</Text></TouchableOpacity>})}</View>
               <TouchableOpacity style={styles.btnFecharCal} onPress={() => setCalendarioVisivel(false)}><Text style={styles.textoFecharCal}>Cancelar</Text></TouchableOpacity>
             </View>
           </View>
         </Modal>
 
-        <Modal animationType="fade" transparent={true} visible={modalMesVisivel} onRequestClose={() => setModalMesVisivel(false)}>
-          <View style={styles.modalFundoCentro}>
-            <View style={styles.calendarioBox}>
-              <View style={styles.calTopo}>
-                <TouchableOpacity onPress={() => setAnoTemp(anoTemp - 1)}><Text style={styles.calSeta}>{'<'}</Text></TouchableOpacity>
-                <Text style={styles.calTitulo}>{anoTemp}</Text>
-                <TouchableOpacity onPress={() => setAnoTemp(anoTemp + 1)}><Text style={styles.calSeta}>{'>'}</Text></TouchableOpacity>
+        <Modal visible={menuAberto} transparent={true} animationType="fade" onRequestClose={() => setMenuAberto(false)}>
+          <View style={styles.drawerOverlay}>
+            <View style={styles.drawerContent}>
+              <View style={styles.drawerHeader}>
+                <View style={styles.drawerLogoBox}>
+                  <Feather name="pie-chart" size={34} color="#FFF" />
+                </View>
+                <Text style={styles.drawerName}>App Finanças</Text>
+                <Text style={styles.drawerSubtitle}>Gestão Inteligente</Text>
               </View>
-              <View style={styles.gridMeses}>
-                {mesesAbreviados.map((mes) => { 
-                  const isSelecionado = mesSelecionado === `${mes.num.toString().padStart(2, '0')}/${anoTemp}`; 
-                  return (<TouchableOpacity key={mes.num} style={[styles.mesItem, isSelecionado && styles.mesItemAtivo]} onPress={() => escolherMes(mes.num)}><Text style={[styles.mesItemTexto, isSelecionado && styles.mesItemTextoAtivo]}>{mes.nome}</Text></TouchableOpacity>);
-                })}
-              </View>
-              <TouchableOpacity style={styles.btnFecharCal} onPress={() => setModalMesVisivel(false)}><Text style={styles.textoFecharCal}>Cancelar</Text></TouchableOpacity>
+              <ScrollView>
+                <TouchableOpacity style={styles.drawerItem} onPress={() => { setMenuAberto(false); setTimeout(() => setAbaAtual('visao_anual'), 200); }}><Feather name="bar-chart-2" size={22} color="#64748B" /><Text style={styles.drawerItemText}>Visão Anual</Text></TouchableOpacity>
+                <TouchableOpacity style={styles.drawerItem} onPress={() => { setMenuAberto(false); setTimeout(() => setModalCategoriasVisivel(true), 200); }}><Feather name="tag" size={22} color="#64748B" /><Text style={styles.drawerItemText}>Gerenciar Categorias (Tags)</Text></TouchableOpacity>
+                <TouchableOpacity style={styles.drawerItem} onPress={() => { setMenuAberto(false); setTimeout(() => setModalImportarVisivel(true), 200); }}><Feather name="upload-cloud" size={22} color="#10B981" /><Text style={[styles.drawerItemText, { color: '#10B981', fontWeight: 'bold' }]}>Importar CSV (Inteligente)</Text></TouchableOpacity>
+                <TouchableOpacity style={styles.drawerItem} onPress={() => Alert.alert('Aviso', 'Exportar relatórios em breve.')}><Feather name="download" size={22} color="#64748B" /><Text style={styles.drawerItemText}>Exportar Relatórios</Text></TouchableOpacity>
+                <TouchableOpacity style={styles.drawerItem} onPress={async () => { await supabase.auth.signOut(); }}><Feather name="log-out" size={22} color="#EF4444" /><Text style={[styles.drawerItemText, {color: '#EF4444'}]}>Sair da Conta</Text></TouchableOpacity>
+              </ScrollView>
             </View>
+            <TouchableOpacity style={styles.drawerCloseArea} activeOpacity={1} onPress={() => setMenuAberto(false)} />
           </View>
         </Modal>
 
-        <Modal animationType="slide" transparent={true} visible={modalEditarPerfilVisivel} onRequestClose={() => setModalEditarPerfilVisivel(false)}>
-          <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.modalFundo}>
-            <View style={styles.modalConteudo}>
-              <View style={styles.modalCabecalho}><Text style={styles.modalTitulo}>Editar Perfil</Text><TouchableOpacity onPress={() => setModalEditarPerfilVisivel(false)}><Text style={styles.modalFechar}>X</Text></TouchableOpacity></View>
-              <Text style={styles.label}>Nome ou Apelido</Text><TextInput style={styles.input} placeholder="Seu nome" placeholderTextColor={isDarkMode ? '#64748B' : '#94A3B8'} value={perfilNome} onChangeText={setPerfilNome} />
-              <Text style={styles.label}>E-mail</Text><TextInput style={styles.input} placeholder="Seu e-mail" placeholderTextColor={isDarkMode ? '#64748B' : '#94A3B8'} keyboardType="email-address" autoCapitalize="none" value={perfilEmail} onChangeText={setPerfilEmail} />
-              <TouchableOpacity style={styles.botaoSalvar} onPress={salvarEdicaoPerfil}><Text style={styles.textoBotaoSalvar}>Salvar Alterações</Text></TouchableOpacity>
-            </View>
-          </KeyboardAvoidingView>
-        </Modal>
-
-        <Modal animationType="slide" transparent={true} visible={modalSegurancaVisivel} onRequestClose={() => setModalSegurancaVisivel(false)}>
-          <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.modalFundo}>
-            <View style={styles.modalConteudo}>
-              <View style={styles.modalCabecalho}><Text style={styles.modalTitulo}>Segurança</Text><TouchableOpacity onPress={() => setModalSegurancaVisivel(false)}><Text style={styles.modalFechar}>X</Text></TouchableOpacity></View>
-              <View style={styles.biometriaRow}><View style={{flexDirection: 'row', alignItems: 'center'}}><Feather name="smartphone" size={24} color={iconColor} style={{marginRight: 10}} /><Text style={styles.labelBiometria}>Biometria / Face ID</Text></View><Switch trackColor={{ false: "#CBD5E1", true: "#3B82F6" }} thumbColor="#FFFFFF" onValueChange={() => setBiometriaAtiva(!biometriaAtiva)} value={biometriaAtiva} /></View>
-              <Text style={styles.dicaBiometria}>Use sua digital ou rosto para entrar no app sem precisar digitar a senha toda vez.</Text>
-              <Text style={[styles.sectionTitle, {marginTop: 20}]}>Trocar Senha</Text><Text style={styles.labelPequeno}>Senha Atual</Text><TextInput style={[styles.input, {marginBottom: 10}]} placeholder="••••••••" placeholderTextColor={isDarkMode ? '#64748B' : '#94A3B8'} secureTextEntry={true} />
-              <Text style={styles.labelPequeno}>Nova Senha</Text><TextInput style={[styles.input, {marginBottom: 10}]} placeholder="••••••••" placeholderTextColor={isDarkMode ? '#64748B' : '#94A3B8'} secureTextEntry={true} />
-              <TouchableOpacity style={styles.botaoSalvar} onPress={() => { Platform.OS === 'web' ? window.alert('Senha atualizada com segurança!') : Alert.alert('Segurança', 'Senha atualizada com segurança!'); setModalSegurancaVisivel(false); }}><Text style={styles.textoBotaoSalvar}>Atualizar Senha</Text></TouchableOpacity>
-            </View>
-          </KeyboardAvoidingView>
-        </Modal>
-
+        <Modal visible={menuAdicionarVisivel} transparent={true} animationType="slide" onRequestClose={() => setMenuAdicionarVisivel(false)}><TouchableOpacity style={styles.modalAdicionarOverlay} activeOpacity={1} onPress={() => setMenuAdicionarVisivel(false)}><View style={styles.menuAdicionarContent}><View style={styles.menuAdicionarHeader}><Text style={styles.menuAdicionarTitle}>O que deseja registrar?</Text></View><View style={styles.menuAdicionarBotoes}><TouchableOpacity style={styles.menuAdicionarOpcao} onPress={() => escolherTipoTransacao('saida')}><View style={[styles.iconBoxAdicionar, { backgroundColor: '#FEF2F2' }]}><Feather name="arrow-down" size={28} color="#B91C1C" /></View><Text style={styles.menuAdicionarTexto}>Despesa</Text></TouchableOpacity><TouchableOpacity style={styles.menuAdicionarOpcao} onPress={() => escolherTipoTransacao('entrada')}><View style={[styles.iconBoxAdicionar, { backgroundColor: '#F0FDF4' }]}><Feather name="arrow-up" size={28} color="#15803D" /></View><Text style={styles.menuAdicionarTexto}>Receita</Text></TouchableOpacity></View></View></TouchableOpacity></Modal>
+        <Modal animationType="fade" transparent={true} visible={modalMesVisivel} onRequestClose={() => setModalMesVisivel(false)}><View style={styles.modalFundoCentro}><View style={styles.calendarioBox}><View style={styles.calTopo}><TouchableOpacity onPress={() => setAnoTemp(anoTemp - 1)}><Text style={styles.calSeta}>{'<'}</Text></TouchableOpacity><Text style={styles.calTitulo}>{anoTemp}</Text><TouchableOpacity onPress={() => setAnoTemp(anoTemp + 1)}><Text style={styles.calSeta}>{'>'}</Text></TouchableOpacity></View><View style={styles.gridMeses}>{mesesAbreviados.map((mes) => { const isSelecionado = mesSelecionado === `${mes.num.toString().padStart(2, '0')}/${anoTemp}`; return (<TouchableOpacity key={mes.num} style={[styles.mesItem, isSelecionado && styles.mesItemAtivo]} onPress={() => escolherMes(mes.num)}><Text style={[styles.mesItemTexto, isSelecionado && styles.mesItemTextoAtivo]}>{mes.nome}</Text></TouchableOpacity>);})}</View><TouchableOpacity style={styles.btnFecharCal} onPress={() => setModalMesVisivel(false)}><Text style={styles.textoFecharCal}>Cancelar</Text></TouchableOpacity></View></View></Modal>
+        
         <Modal animationType="slide" transparent={true} visible={modalCategoriasVisivel} onRequestClose={() => setModalCategoriasVisivel(false)}>
           <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.modalFundo}>
             <View style={styles.modalConteudo}>
-              <View style={styles.modalCabecalho}><Text style={styles.modalTitulo}>Gerenciar Categorias</Text><TouchableOpacity onPress={() => setModalCategoriasVisivel(false)}><Text style={styles.modalFechar}>X</Text></TouchableOpacity></View>
-              <Text style={styles.labelPequeno}>Nova Categoria:</Text>
-              <View style={{flexDirection: 'row', alignItems: 'center', marginBottom: 15}}><TextInput style={[styles.input, {flex: 1, marginRight: 10, paddingVertical: 10}]} placeholder="Ex: Faculdade" placeholderTextColor={isDarkMode ? '#64748B' : '#94A3B8'} value={novaCategoriaNome} onChangeText={setNovaCategoriaNome} /><TouchableOpacity style={styles.btnAdicionarCategoria} onPress={adicionarCategoria}><Feather name="plus" size={20} color="#FFF" /></TouchableOpacity></View>
-              <Text style={styles.labelPequeno}>Escolha a Cor:</Text>
+              <View style={styles.modalCabecalho}><Text style={styles.modalTitulo}>Gerenciar Tags</Text><TouchableOpacity onPress={() => setModalCategoriasVisivel(false)}><Text style={styles.modalFechar}>X</Text></TouchableOpacity></View>
+              <Text style={styles.labelPequeno}>Nova Tag:</Text>
+              <View style={{flexDirection: 'row', alignItems: 'center', marginBottom: 15}}>
+                <TextInput style={[styles.input, {flex: 1, marginRight: 10}]} placeholder="Ex: Viagem" value={novaCategoriaNome} onChangeText={setNovaCategoriaNome} />
+                <TouchableOpacity style={styles.btnAdicionarCategoria} onPress={adicionarCategoria}><Feather name="plus" size={20} color="#FFF" /></TouchableOpacity>
+              </View>
+              <Text style={styles.labelPequeno}>Cor Principal:</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom: 20}}>
                 {coresDisponiveis.map(cor => (<TouchableOpacity key={cor} style={[styles.bolinhaCor, {backgroundColor: cor}, novaCategoriaCor === cor && styles.bolinhaCorAtiva]} onPress={() => setNovaCategoriaCor(cor)} />))}
               </ScrollView>
-              <Text style={styles.labelPequeno}>Suas Categorias:</Text>
-              <FlatList data={categorias} keyExtractor={item => item.id} style={{maxHeight: 300}} renderItem={({item}) => (
+              <Text style={styles.labelPequeno}>Tags Existentes:</Text>
+              <FlatList data={categorias} keyExtractor={item => item.id} style={{maxHeight: 250}} renderItem={({item}) => (
                 <View style={styles.catEditRow}>
                   <View style={{flexDirection: 'row', alignItems: 'center'}}><View style={{width: 12, height: 12, borderRadius: 6, backgroundColor: item.cor, marginRight: 10}} /><Text style={styles.catEditNome}>{item.nome}</Text></View>
                   <TouchableOpacity onPress={() => excluirCategoria(item.id, item.nome)} style={{padding: 5}}><Feather name="trash-2" size={20} color="#EF4444" /></TouchableOpacity>
@@ -833,201 +1147,300 @@ export default function App() {
           </KeyboardAvoidingView>
         </Modal>
 
-        <Modal visible={menuAberto} transparent={true} animationType="fade" onRequestClose={() => setMenuAberto(false)}>
-          <View style={styles.drawerOverlay}>
-            <View style={styles.drawerContent}>
-              <View style={styles.drawerHeader}>
-                <View style={styles.avatarPlaceholder}><Feather name="user" size={32} color="#FFF" /></View>
-                <Text style={styles.drawerName}>App Finanças</Text><Text style={styles.drawerSubtitle}>Gestão Inteligente</Text>
-              </View>
-              <ScrollView>
-                <TouchableOpacity style={styles.drawerItem} onPress={() => { setMenuAberto(false); setTimeout(() => setAbaAtual('visao_anual'), 200); }}><Feather name="bar-chart-2" size={22} color={isDarkMode ? '#94A3B8' : '#64748B'} /><Text style={styles.drawerItemText}>Visão Anual</Text></TouchableOpacity>
-                <TouchableOpacity style={styles.drawerItem} onPress={() => { setMenuAberto(false); setTimeout(() => setModalCategoriasVisivel(true), 200); }}><Feather name="tag" size={22} color={isDarkMode ? '#94A3B8' : '#64748B'} /><Text style={styles.drawerItemText}>Gerenciar Categorias</Text></TouchableOpacity>
-                <TouchableOpacity style={styles.drawerItem}><Feather name="download" size={22} color={isDarkMode ? '#94A3B8' : '#64748B'} /><Text style={styles.drawerItemText}>Exportar Relatórios</Text></TouchableOpacity>
-                <TouchableOpacity style={styles.drawerItem}><Feather name="settings" size={22} color={isDarkMode ? '#94A3B8' : '#64748B'} /><Text style={styles.drawerItemText}>Configurações</Text></TouchableOpacity>
-              </ScrollView>
+        <Modal animationType="slide" transparent={true} visible={modalEditarPerfilVisivel} onRequestClose={() => setModalEditarPerfilVisivel(false)}>
+          <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.modalFundo}>
+            <View style={styles.modalConteudo}>
+              <View style={styles.modalCabecalho}><Text style={styles.modalTitulo}>Editar Perfil</Text><TouchableOpacity onPress={() => setModalEditarPerfilVisivel(false)}><Text style={styles.modalFechar}>X</Text></TouchableOpacity></View>
+              <Text style={styles.label}>Nome ou Apelido</Text><TextInput style={styles.input} placeholder="Seu nome" value={perfilNome} onChangeText={setPerfilNome} />
+              <Text style={styles.label}>E-mail</Text><TextInput style={styles.input} placeholder="Seu e-mail" keyboardType="email-address" autoCapitalize="none" value={perfilEmail} onChangeText={setPerfilEmail} />
+              <TouchableOpacity style={styles.botaoSalvar} onPress={salvarEdicaoPerfil}><Text style={styles.textoBotaoSalvar}>Salvar Alterações</Text></TouchableOpacity>
             </View>
-            <TouchableOpacity style={styles.drawerCloseArea} activeOpacity={1} onPress={() => setMenuAberto(false)} />
-          </View>
+          </KeyboardAvoidingView>
+        </Modal>
+
+        <Modal animationType="slide" transparent={true} visible={modalSegurancaVisivel} onRequestClose={() => setModalSegurancaVisivel(false)}>
+          <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.modalFundo}>
+            <View style={styles.modalConteudo}>
+              <View style={styles.modalCabecalho}><Text style={styles.modalTitulo}>Segurança</Text><TouchableOpacity onPress={() => setModalSegurancaVisivel(false)}><Text style={styles.modalFechar}>X</Text></TouchableOpacity></View>
+              <View style={styles.biometriaRow}>
+                <View style={{flexDirection: 'row', alignItems: 'center'}}><Feather name="smartphone" size={24} color="#1E293B" style={{marginRight: 10}} /><Text style={styles.labelBiometria}>Biometria / Face ID</Text></View>
+                <Switch trackColor={{ false: "#CBD5E1", true: "#10B981" }} thumbColor="#FFFFFF" ios_backgroundColor="#CBD5E1" onValueChange={() => setBiometriaAtiva(!biometriaAtiva)} value={biometriaAtiva} />
+              </View>
+              <Text style={styles.dicaBiometria}>Use sua digital ou rosto para entrar no app sem precisar digitar a senha toda vez.</Text>
+              <Text style={[styles.sectionTitle, {marginTop: 20}]}>Trocar Senha</Text>
+              <Text style={styles.labelPequeno}>Senha Atual</Text><TextInput style={[styles.input, {marginBottom: 10}]} placeholder="••••••••" secureTextEntry={true} />
+              <Text style={styles.labelPequeno}>Nova Senha</Text><TextInput style={[styles.input, {marginBottom: 10}]} placeholder="••••••••" secureTextEntry={true} />
+              <TouchableOpacity style={styles.botaoSalvar} onPress={() => { Platform.OS === 'web' ? window.alert('Senha atualizada com segurança!') : Alert.alert('Segurança', 'Senha atualizada com segurança!'); setModalSegurancaVisivel(false); }}><Text style={styles.textoBotaoSalvar}>Atualizar Senha</Text></TouchableOpacity>
+            </View>
+          </KeyboardAvoidingView>
         </Modal>
 
       </SafeAreaView>
-    </View>
+    </GestureHandlerRootView>
   );
 }
 
-const dynamicStyles = (isDark) => StyleSheet.create({
-  container: { flex: 1, backgroundColor: isDark ? '#1E293B' : '#F1F5F9' },
-  scrollContent: { flex: 1, backgroundColor: isDark ? '#0F172A' : '#F1F5F9' },
-  topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingTop: Platform.OS === 'ios' ? 12 : 15, paddingBottom: 15, backgroundColor: isDark ? '#1E293B' : '#FFFFFF', borderBottomWidth: 1, borderBottomColor: isDark ? '#334155' : '#E2E8F0' },
-  topBarTitle: { fontSize: 18, fontWeight: 'bold', color: isDark ? '#F8FAFC' : '#1E293B' },
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: '#FFFFFF' },
+  scrollContent: { flex: 1, backgroundColor: '#FAFAFA' },
+  topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingTop: 15, paddingBottom: 15, backgroundColor: '#FFFFFF', borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
+  topBarTitle: { fontSize: 18, fontWeight: 'bold', color: '#1E293B' },
   topBarIcon: { padding: 5 },
-  notificationBadge: { position: 'absolute', top: -2, right: -2, width: 12, height: 12, borderRadius: 6, backgroundColor: '#EF4444', borderWidth: 2, borderColor: isDark ? '#1E293B' : '#FFFFFF' },
+  notificationBadge: { position: 'absolute', top: -2, right: -2, width: 12, height: 12, borderRadius: 6, backgroundColor: '#EF4444', borderWidth: 2, borderColor: '#FFFFFF' },
+  statusPagamentoContainer: { flexDirection: 'row', paddingHorizontal: 20, gap: 12, marginBottom: 25 },
+  pagamentoCard: { flex: 1, backgroundColor: '#FFFFFF', padding: 15, borderRadius: 12, borderLeftWidth: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 2, elevation: 1 },
+  pagamentoLabel: { fontSize: 12, color: '#64748B', fontWeight: '600', marginBottom: 4 },
+  pagamentoValor: { fontSize: 16, fontWeight: 'bold' },
   metaTagsRow: { flexDirection: 'row', marginBottom: 12, flexWrap: 'wrap' },
-  metaTag: { backgroundColor: isDark ? '#334155' : '#F1F5F9', color: isDark ? '#CBD5E1' : '#64748B', fontSize: 11, fontWeight: 'bold', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, marginRight: 6, marginBottom: 4 },
-  metaTagCalendario: { backgroundColor: isDark ? '#7F1D1D' : '#FEF2F2', color: isDark ? '#FCA5A5' : '#EF4444', fontSize: 11, fontWeight: 'bold', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, marginRight: 6, marginBottom: 4 },
-  metaTagPagamento: { backgroundColor: isDark ? '#1E3A8A' : '#EFF6FF', color: isDark ? '#93C5FD' : '#3B82F6', fontSize: 11, fontWeight: 'bold', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, marginRight: 6, marginBottom: 4 },
+  metaTag: { backgroundColor: '#F1F5F9', color: '#64748B', fontSize: 11, fontWeight: 'bold', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, marginRight: 6, marginBottom: 4 },
+  metaTagCalendario: { backgroundColor: '#FEF2F2', color: '#EF4444', fontSize: 11, fontWeight: 'bold', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, marginRight: 6, marginBottom: 4 },
+  metaTagPagamento: { backgroundColor: '#EFF6FF', color: '#3B82F6', fontSize: 11, fontWeight: 'bold', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, marginRight: 6, marginBottom: 4 },
   metaCardWrapper: { marginBottom: 15, marginHorizontal: 20, borderRadius: 16, backgroundColor: 'transparent' },
-  metaCard: { backgroundColor: isDark ? '#1E293B' : '#FFFFFF', padding: 20, borderRadius: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
-  avisoFixaContainer: { marginTop: 10, marginBottom: 15, backgroundColor: isDark ? '#1E3A8A' : '#EFF6FF', padding: 15, borderRadius: 12, alignItems: 'center' },
-  avisoFixaTexto: { color: isDark ? '#93C5FD' : '#3B82F6', fontSize: 13, fontWeight: '600' },
-  grupoContainer: { backgroundColor: isDark ? '#1E293B' : '#FFFFFF', borderRadius: 16, marginBottom: 15, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2, overflow: 'hidden' },
-  grupoHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 18, backgroundColor: isDark ? '#1E293B' : '#FFFFFF' },
-  grupoTitulo: { fontSize: 16, fontWeight: 'bold', color: isDark ? '#F8FAFC' : '#1E293B', marginLeft: 10 },
-  grupoQtd: { fontSize: 14, color: isDark ? '#64748B' : '#94A3B8', marginLeft: 6 },
+  metaCard: { backgroundColor: '#FFFFFF', padding: 20, borderRadius: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
+  avisoFixaContainer: { marginTop: 10, marginBottom: 15, backgroundColor: '#EFF6FF', padding: 15, borderRadius: 12, alignItems: 'center' },
+  avisoFixaTexto: { color: '#3B82F6', fontSize: 13, fontWeight: '600' },
+  grupoContainer: { backgroundColor: '#FFFFFF', borderRadius: 16, marginBottom: 15, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2, overflow: 'hidden' },
+  grupoHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 18, backgroundColor: '#FFFFFF' },
+  grupoTitulo: { fontSize: 16, fontWeight: 'bold', color: '#1E293B', marginLeft: 10 },
+  grupoQtd: { fontSize: 14, color: '#94A3B8', marginLeft: 6 },
   grupoTotal: { fontSize: 16, fontWeight: 'bold' },
-  grupoConteudo: { backgroundColor: isDark ? '#0F172A' : '#FAFAFA', borderTopWidth: 1, borderTopColor: isDark ? '#334155' : '#F1F5F9', padding: 10 },
-  cardContainerGrouped: { marginBottom: 10 },
-  listCardGrouped: { backgroundColor: isDark ? '#1E293B' : '#FFFFFF', padding: 15, borderRadius: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 3, elevation: 1 },
-  calendarioOverlay: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: 'rgba(0, 0, 0, 0.75)', justifyContent: 'center', alignItems: 'center', zIndex: 999 },
-  metasHeader: { backgroundColor: isDark ? '#1E293B' : '#FFFFFF', padding: 20, borderRadius: 16, marginHorizontal: 20, marginTop: 20, alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
-  metasHeaderLabel: { fontSize: 14, color: isDark ? '#94A3B8' : '#64748B', fontWeight: '600' },
+  grupoConteudo: { backgroundColor: '#FAFAFA', borderTopWidth: 1, borderTopColor: '#F1F5F9', padding: 10 },
+  cardContainerGrouped: { marginBottom: 8 },
+  listCardGrouped: { backgroundColor: '#FFFFFF', padding: 15, borderRadius: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.03, shadowRadius: 2, elevation: 1 },
+  calendarioOverlay: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.75)', justifyContent: 'center', alignItems: 'center', zIndex: 9999, elevation: 9999 },
+  metasHeader: { backgroundColor: '#FFFFFF', padding: 20, borderRadius: 16, marginHorizontal: 20, marginTop: 20, alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
+  metasHeaderLabel: { fontSize: 14, color: '#64748B', fontWeight: '600' },
   metasHeaderValor: { fontSize: 32, fontWeight: 'bold', color: '#10B981', marginVertical: 5 },
   btnNovaMeta: { backgroundColor: '#3B82F6', paddingVertical: 12, paddingHorizontal: 20, borderRadius: 12, marginTop: 10, flexDirection: 'row', alignItems: 'center' },
   btnNovaMetaTexto: { color: '#FFF', fontWeight: 'bold', marginLeft: 8 },
   metaCardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
-  metaCardTitle: { fontSize: 16, fontWeight: 'bold', color: isDark ? '#F8FAFC' : '#1E293B' },
+  metaCardTitle: { fontSize: 16, fontWeight: 'bold', color: '#1E293B' },
   metaCardPercent: { fontSize: 16, fontWeight: 'bold' },
   metaValores: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 },
   metaValorAtual: { fontSize: 14, color: '#10B981', fontWeight: 'bold' },
-  metaValorAlvo: { fontSize: 14, color: isDark ? '#64748B' : '#64748B' },
-  metaBarraFundo: { width: '100%', height: 10, backgroundColor: isDark ? '#334155' : '#F1F5F9', borderRadius: 5, overflow: 'hidden', marginBottom: 15 },
+  metaValorAlvo: { fontSize: 14, color: '#64748B' },
+  metaBarraFundo: { width: '100%', height: 10, backgroundColor: '#F1F5F9', borderRadius: 5, overflow: 'hidden', marginBottom: 15 },
   metaBarraProgresso: { height: '100%', borderRadius: 5 },
   metaAcoes: { flexDirection: 'row', justifyContent: 'flex-end' },
-  btnDepositarMeta: { backgroundColor: isDark ? '#334155' : '#EFF6FF', paddingVertical: 8, paddingHorizontal: 15, borderRadius: 8 },
-  btnDepositarMetaTexto: { color: isDark ? '#93C5FD' : '#3B82F6', fontWeight: 'bold', fontSize: 13 },
-  graficoAnualContainer: { backgroundColor: isDark ? '#1E293B' : '#FFFFFF', borderRadius: 16, marginHorizontal: 20, paddingVertical: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
+  btnDepositarMeta: { backgroundColor: '#EFF6FF', paddingVertical: 8, paddingHorizontal: 15, borderRadius: 8 },
+  btnDepositarMetaTexto: { color: '#3B82F6', fontWeight: 'bold', fontSize: 13 },
+  graficoAnualContainer: { backgroundColor: '#FFFFFF', borderRadius: 16, marginHorizontal: 20, paddingVertical: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
   graficoMesColuna: { alignItems: 'center', marginHorizontal: 12 },
   graficoBarrasContainer: { flexDirection: 'row', alignItems: 'flex-end', height: 150, marginBottom: 10 },
   graficoBarra: { width: 12, borderTopLeftRadius: 4, borderTopRightRadius: 4, marginHorizontal: 2 },
   bgVerde: { backgroundColor: '#10B981' },
   bgVermelho: { backgroundColor: '#EF4444' },
-  graficoMesLabel: { fontSize: 12, color: isDark ? '#94A3B8' : '#64748B', fontWeight: '500' },
+  graficoMesLabel: { fontSize: 12, color: '#64748B', fontWeight: '500' },
   graficoLegenda: { flexDirection: 'row', justifyContent: 'center', marginTop: 15 },
-  biometriaRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: isDark ? '#334155' : '#F1F5F9', padding: 15, borderRadius: 12, marginTop: 10 },
-  labelBiometria: { fontSize: 16, fontWeight: '600', color: isDark ? '#F8FAFC' : '#1E293B' },
-  dicaBiometria: { fontSize: 12, color: isDark ? '#94A3B8' : '#94A3B8', marginTop: 8, marginBottom: 15, paddingHorizontal: 5 },
-  perfilHeader: { alignItems: 'center', backgroundColor: isDark ? '#1E293B' : '#FFFFFF', paddingVertical: 40, borderBottomWidth: 1, borderBottomColor: isDark ? '#334155' : '#E2E8F0' },
+  biometriaRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#F1F5F9', padding: 15, borderRadius: 12, marginTop: 10 },
+  labelBiometria: { fontSize: 16, fontWeight: '600', color: '#1E293B' },
+  dicaBiometria: { fontSize: 12, color: '#94A3B8', marginTop: 8, marginBottom: 15, paddingHorizontal: 5 },
+  perfilHeader: { alignItems: 'center', backgroundColor: '#FFFFFF', paddingVertical: 40, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
   perfilAvatarGiga: { width: 90, height: 90, borderRadius: 45, backgroundColor: '#3B82F6', justifyContent: 'center', alignItems: 'center', marginBottom: 15, shadowColor: '#3B82F6', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 5, elevation: 5 },
-  perfilNomeGiga: { fontSize: 24, fontWeight: 'bold', color: isDark ? '#F8FAFC' : '#1E293B' },
-  perfilEmailGiga: { fontSize: 14, color: isDark ? '#94A3B8' : '#64748B', marginTop: 4 },
+  perfilNomeGiga: { fontSize: 24, fontWeight: 'bold', color: '#1E293B' },
+  perfilEmailGiga: { fontSize: 14, color: '#64748B', marginTop: 4 },
   perfilSectionContainer: { paddingHorizontal: 20, marginTop: 25 },
-  perfilSectionTitle: { fontSize: 14, fontWeight: 'bold', color: isDark ? '#64748B' : '#94A3B8', marginBottom: 15, textTransform: 'uppercase', letterSpacing: 1 },
-  perfilOpcaoBtn: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: isDark ? '#1E293B' : '#FFFFFF', paddingVertical: 15, paddingHorizontal: 20, borderRadius: 16, marginBottom: 10, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 2, elevation: 1 },
+  perfilSectionTitle: { fontSize: 14, fontWeight: 'bold', color: '#94A3B8', marginBottom: 15, textTransform: 'uppercase', letterSpacing: 1 },
+  perfilOpcaoBtn: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#FFFFFF', paddingVertical: 15, paddingHorizontal: 20, borderRadius: 16, marginBottom: 10, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 2, elevation: 1 },
   perfilOpcaoLeft: { flexDirection: 'row', alignItems: 'center' },
   perfilIconBox: { width: 40, height: 40, borderRadius: 10, justifyContent: 'center', alignItems: 'center', marginRight: 15 },
-  perfilOpcaoTexto: { fontSize: 16, color: isDark ? '#F8FAFC' : '#1E293B', fontWeight: '500' },
-  perfilTagFree: { fontSize: 12, backgroundColor: isDark ? '#334155' : '#F1F5F9', color: isDark ? '#94A3B8' : '#64748B', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, fontWeight: 'bold' },
-  btnSair: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 40, marginBottom: 20, marginHorizontal: 20, paddingVertical: 15, backgroundColor: isDark ? '#7F1D1D' : '#FEF2F2', borderRadius: 16 },
-  btnSairTexto: { marginLeft: 10, fontSize: 16, color: isDark ? '#FCA5A5' : '#EF4444', fontWeight: 'bold' },
+  perfilOpcaoTexto: { fontSize: 16, color: '#1E293B', fontWeight: '500' },
+  perfilTagFree: { fontSize: 12, backgroundColor: '#F1F5F9', color: '#64748B', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, fontWeight: 'bold' },
+  btnSair: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 40, marginBottom: 20, marginHorizontal: 20, paddingVertical: 15, backgroundColor: '#FEF2F2', borderRadius: 16 },
+  btnSairTexto: { marginLeft: 10, fontSize: 16, color: '#EF4444', fontWeight: 'bold' },
   btnAdicionarCategoria: { backgroundColor: '#3B82F6', width: 45, height: 45, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
   bolinhaCor: { width: 34, height: 34, borderRadius: 17, marginHorizontal: 6, borderWidth: 3, borderColor: 'transparent' },
-  bolinhaCorAtiva: { borderColor: isDark ? '#F8FAFC' : '#1E293B', transform: [{ scale: 1.1 }] },
-  catEditRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: isDark ? '#334155' : '#F1F5F9' },
-  catEditNome: { fontSize: 16, color: isDark ? '#F8FAFC' : '#1E293B', fontWeight: '500' },
+  bolinhaCorAtiva: { borderColor: '#1E293B', transform: [{ scale: 1.1 }] },
+  catEditRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
+  catEditNome: { fontSize: 16, color: '#1E293B', fontWeight: '500' },
   categoriasSection: { paddingHorizontal: 20, paddingBottom: 20, marginTop: 10 },
-  categoriasListContainer: { backgroundColor: isDark ? '#1E293B' : '#FFFFFF', borderRadius: 16, padding: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
-  catRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: isDark ? '#334155' : '#F1F5F9' },
+  categoriasListContainer: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
+  catRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
   catLeft: { flexDirection: 'row', alignItems: 'center' },
   catBolinha: { width: 12, height: 12, borderRadius: 6, marginRight: 10 },
-  catNome: { fontSize: 14, color: isDark ? '#F8FAFC' : '#1E293B', fontWeight: '500' },
+  catNome: { fontSize: 14, color: '#1E293B', fontWeight: '500' },
   catRight: { alignItems: 'flex-end' },
-  catValor: { fontSize: 14, fontWeight: 'bold', color: isDark ? '#F8FAFC' : '#1E293B' },
-  catPercent: { fontSize: 11, color: isDark ? '#64748B' : '#64748B', marginTop: 2 },
+  catValor: { fontSize: 14, fontWeight: 'bold', color: '#1E293B' },
+  catPercent: { fontSize: 11, color: '#64748B', marginTop: 2 },
   gridMeses: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', width: '100%', marginTop: 15 },
-  mesItem: { width: '30%', paddingVertical: 12, alignItems: 'center', borderRadius: 10, marginBottom: 10, backgroundColor: isDark ? '#334155' : '#F1F5F9' },
+  mesItem: { width: '30%', paddingVertical: 12, alignItems: 'center', borderRadius: 10, marginBottom: 10, backgroundColor: '#F1F5F9' },
   mesItemAtivo: { backgroundColor: '#3B82F6' },
-  mesItemTexto: { fontSize: 14, color: isDark ? '#CBD5E1' : '#1E293B', fontWeight: '600' },
+  mesItemTexto: { fontSize: 14, color: '#1E293B', fontWeight: '600' },
   mesItemTextoAtivo: { color: '#FFF', fontWeight: 'bold' },
-  modalAdicionarOverlay: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.75)', justifyContent: 'flex-end' },
-  menuAdicionarContent: { backgroundColor: isDark ? '#1E293B' : '#FFFFFF', borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 30, paddingBottom: Platform.OS === 'ios' ? 50 : 30, alignItems: 'center' },
+  modalAdicionarOverlay: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.4)', justifyContent: 'flex-end' },
+  menuAdicionarContent: { backgroundColor: '#FFFFFF', borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 30, paddingBottom: Platform.OS === 'ios' ? 50 : 30, alignItems: 'center' },
   menuAdicionarHeader: { marginBottom: 25 },
-  menuAdicionarTitle: { fontSize: 18, fontWeight: 'bold', color: isDark ? '#F8FAFC' : '#1E293B' },
+  menuAdicionarTitle: { fontSize: 18, fontWeight: 'bold', color: '#1E293B' },
   menuAdicionarBotoes: { flexDirection: 'row', justifyContent: 'space-around', width: '100%' },
   menuAdicionarOpcao: { alignItems: 'center', flex: 1 },
   iconBoxAdicionar: { width: 70, height: 70, borderRadius: 35, justifyContent: 'center', alignItems: 'center', marginBottom: 10, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 4, elevation: 2 },
-  menuAdicionarTexto: { fontSize: 15, fontWeight: '600', color: isDark ? '#CBD5E1' : '#334155' },
+  menuAdicionarTexto: { fontSize: 15, fontWeight: '600', color: '#334155' },
   drawerOverlay: { flex: 1, flexDirection: 'row' },
-  drawerContent: { width: '75%', backgroundColor: isDark ? '#1E293B' : '#FFFFFF', shadowColor: '#000', shadowOffset: { width: 5, height: 0 }, shadowOpacity: 0.1, shadowRadius: 10, elevation: 10, zIndex: 2 },
-  drawerCloseArea: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.75)' },
-  drawerHeader: { backgroundColor: isDark ? '#0F172A' : '#1E293B', paddingTop: 60, paddingBottom: 30, alignItems: 'center', borderBottomLeftRadius: 20, borderBottomRightRadius: 20 },
-  avatarPlaceholder: { width: 70, height: 70, borderRadius: 35, backgroundColor: '#3B82F6', justifyContent: 'center', alignItems: 'center', marginBottom: 12, borderWidth: 3, borderColor: isDark ? '#1E293B' : '#FAFAFA' },
+  drawerContent: { width: '75%', backgroundColor: '#FFFFFF', shadowColor: '#000', shadowOffset: { width: 5, height: 0 }, shadowOpacity: 0.1, shadowRadius: 10, elevation: 10, zIndex: 2 },
+  drawerCloseArea: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.4)' },
+  drawerHeader: { backgroundColor: '#1E293B', paddingTop: 60, paddingBottom: 30, alignItems: 'center', borderBottomLeftRadius: 20, borderBottomRightRadius: 20 },
+  drawerLogoBox: { width: 70, height: 70, borderRadius: 22, backgroundColor: '#3B82F6', justifyContent: 'center', alignItems: 'center', marginBottom: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 5, elevation: 5 },
   drawerName: { color: '#FFF', fontSize: 20, fontWeight: 'bold' },
   drawerSubtitle: { color: '#94A3B8', fontSize: 13, marginTop: 4 },
-  drawerItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 18, paddingHorizontal: 25, borderBottomWidth: 1, borderBottomColor: isDark ? '#334155' : '#F1F5F9' },
-  drawerItemText: { marginLeft: 15, fontSize: 16, color: isDark ? '#CBD5E1' : '#334155', fontWeight: '500' },
+  drawerItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 18, paddingHorizontal: 25, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
+  drawerItemText: { marginLeft: 15, fontSize: 16, color: '#334155', fontWeight: '500' },
   monthSelectorContainer: { paddingHorizontal: 20, marginTop: 20, marginBottom: 15, alignItems: 'flex-start' },
-  monthPill: { flexDirection: 'row', alignItems: 'center', backgroundColor: isDark ? '#1E293B' : '#FFFFFF', paddingHorizontal: 15, paddingVertical: 8, borderRadius: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 3, elevation: 2 },
-  monthPillText: { fontSize: 14, fontWeight: '600', color: isDark ? '#F8FAFC' : '#1E293B' },
+  monthPill: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', paddingHorizontal: 15, paddingVertical: 8, borderRadius: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 3, elevation: 2 },
+  monthPillText: { fontSize: 14, fontWeight: '600', color: '#1E293B' },
   cardsContainer: { paddingHorizontal: 20, gap: 12, marginBottom: 25 },
-  summaryCard: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 20, borderRadius: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
+  summaryCard: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 20, borderRadius: 16 },
   summaryLabel: { fontSize: 13, fontWeight: '600', marginBottom: 5 },
   summaryValue: { fontSize: 22, fontWeight: 'bold' },
   visaoGeralSection: { paddingHorizontal: 20, marginBottom: 25 },
-  sectionTitle: { fontSize: 16, fontWeight: 'bold', color: isDark ? '#F8FAFC' : '#1E293B', marginBottom: 15 },
+  sectionTitle: { fontSize: 16, fontWeight: 'bold', color: '#1E293B', marginBottom: 15 },
+  gridContainer: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap' },
+  gridItem: { width: '22%', alignItems: 'center' },
+  iconBox: { width: 45, height: 45, borderRadius: 12, justifyContent: 'center', alignItems: 'center', marginBottom: 8 },
+  gridValue: { fontSize: 12, fontWeight: 'bold', color: '#1E293B', textAlign: 'center' },
+  gridLabel: { fontSize: 10, color: '#64748B', textAlign: 'center', marginTop: 2 },
   chartSection: { paddingHorizontal: 20, paddingBottom: 10 },
-  chartBox: { backgroundColor: isDark ? '#1E293B' : '#FFFFFF', padding: 20, borderRadius: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
-  chartLabel: { fontSize: 14, color: isDark ? '#94A3B8' : '#64748B', marginBottom: 15, textAlign: 'center' },
+  chartBox: { backgroundColor: '#FFFFFF', padding: 20, borderRadius: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
+  chartLabel: { fontSize: 14, color: '#64748B', marginBottom: 15, textAlign: 'center' },
   barraFundo: { width: '100%', height: 16, backgroundColor: '#10B981', borderRadius: 8, overflow: 'hidden' },
   barraProgresso: { height: '100%', backgroundColor: '#EF4444', borderRadius: 8 },
-  extratoContainer: { flex: 1, backgroundColor: isDark ? '#0F172A' : '#F1F5F9' },
+  extratoContainer: { flex: 1, backgroundColor: '#FAFAFA' },
   extratoHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, marginTop: 20, marginBottom: 10 },
-  extratoTitle: { fontSize: 22, fontWeight: 'bold', color: isDark ? '#F8FAFC' : '#1E293B' },
-  extratoSubtitle: { fontSize: 13, color: isDark ? '#94A3B8' : '#64748B', marginTop: 2 },
+  extratoTitle: { fontSize: 22, fontWeight: 'bold', color: '#1E293B' },
+  extratoSubtitle: { fontSize: 13, color: '#64748B', marginTop: 2 },
   btnExportar: { flexDirection: 'row', backgroundColor: '#3B82F6', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
   btnExportarText: { color: '#FFF', fontWeight: 'bold', marginLeft: 6, fontSize: 13 },
   extratoMonthSelector: { alignItems: 'center', marginVertical: 10 },
   extratoResumoBoxes: { flexDirection: 'row', paddingHorizontal: 20, gap: 10, marginBottom: 20 },
-  extratoResumoItem: { flex: 1, backgroundColor: isDark ? '#1E293B' : '#FFF', padding: 15, borderRadius: 12, alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 2, elevation: 1 },
-  extratoResumoLabel: { fontSize: 12, color: isDark ? '#94A3B8' : '#64748B', marginBottom: 4 },
+  extratoResumoItem: { flex: 1, backgroundColor: '#FFF', padding: 15, borderRadius: 12, alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 2, elevation: 1 },
+  extratoResumoLabel: { fontSize: 12, color: '#64748B', marginBottom: 4 },
   extratoResumoValor: { fontSize: 16, fontWeight: 'bold' },
-  textoVazio: { textAlign: 'center', color: isDark ? '#64748B' : '#94A3B8', marginTop: 30, fontSize: 15 },
-  bottomNav: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', backgroundColor: isDark ? '#1E293B' : '#FFFFFF', paddingVertical: 10, paddingBottom: Platform.OS === 'ios' ? 25 : 10, borderTopWidth: 1, borderTopColor: isDark ? '#334155' : '#E2E8F0', position: 'absolute', bottom: 0, width: '100%', zIndex: 10 },
+  textoVazio: { textAlign: 'center', color: '#94A3B8', marginTop: 30, fontSize: 15 },
+  bottomNav: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', backgroundColor: '#FFFFFF', paddingVertical: 10, paddingBottom: Platform.OS === 'ios' ? 25 : 10, borderTopWidth: 1, borderTopColor: '#F1F5F9', position: 'absolute', bottom: 0, width: '100%', zIndex: 10 },
   navItem: { alignItems: 'center', flex: 1 },
-  navText: { fontSize: 10, color: isDark ? '#64748B' : '#94A3B8', marginTop: 4, fontWeight: '500' },
+  navText: { fontSize: 10, color: '#94A3B8', marginTop: 4, fontWeight: '500' },
   navTextAtivo: { color: '#3B82F6', fontWeight: 'bold' },
   fabWrapper: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   fabBtn: { backgroundColor: '#3B82F6', width: 56, height: 56, borderRadius: 28, justifyContent: 'center', alignItems: 'center', marginBottom: 30, shadowColor: '#3B82F6', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 5, elevation: 5 },
+  cardFixado: { borderLeftWidth: 4, borderLeftColor: '#3B82F6' },
   listCardInfo: { flex: 1 },
-  listCardTitle: { fontSize: 16, fontWeight: '600', color: isDark ? '#F8FAFC' : '#0F172A' },
-  listCardCategory: { fontSize: 13, color: isDark ? '#94A3B8' : '#64748B', marginTop: 4 },
+  listCardTitle: { fontSize: 16, fontWeight: '600', color: '#0F172A' },
   listCardValue: { fontSize: 16, fontWeight: 'bold' },
-  dataVencimentoText: { fontSize: 11, color: isDark ? '#64748B' : '#94A3B8', marginTop: 4 },
-  verde: { color: isDark ? '#34D399' : '#15803D' },
-  vermelho: { color: isDark ? '#F87171' : '#B91C1C' },
-  modalFundo: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.75)', justifyContent: 'flex-end' },
-  modalConteudo: { backgroundColor: isDark ? '#1E293B' : '#FFFFFF', borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 25, maxHeight: '92%' },
+  dataVencimentoText: { fontSize: 11, color: '#94A3B8', marginTop: 4 },
+  verde: { color: '#15803D' },
+  vermelho: { color: '#B91C1C' },
+  swipeable: { borderRadius: 12, overflow: 'hidden' },
+  rightActions: { flexDirection: 'row' },
+  leftActions: { flexDirection: 'row' },
+  btnEditar: { backgroundColor: '#F59E0B', justifyContent: 'center', alignItems: 'center', width: 75, height: '100%' },
+  btnExcluir: { backgroundColor: '#EF4444', justifyContent: 'center', alignItems: 'center', width: 75, height: '100%' },
+  btnFixar: { backgroundColor: '#3B82F6', justifyContent: 'center', alignItems: 'center', width: 100, height: '100%' },
+  textoAcao: { color: '#FFF', fontWeight: 'bold', fontSize: 16 },
+  modalFundo: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.6)', justifyContent: 'flex-end' },
+  modalConteudo: { backgroundColor: '#FFFFFF', borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 25, maxHeight: '92%' },
   modalCabecalho: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15 },
-  modalTitulo: { fontSize: 20, fontWeight: 'bold', color: isDark ? '#F8FAFC' : '#1E293B' },
-  modalFechar: { fontSize: 20, color: isDark ? '#94A3B8' : '#64748B', fontWeight: 'bold', padding: 10 },
-  label: { fontSize: 14, fontWeight: '600', color: isDark ? '#CBD5E1' : '#475569', marginBottom: 6, marginTop: 12 },
-  labelPequeno: { fontSize: 12, fontWeight: '600', color: isDark ? '#94A3B8' : '#64748B', marginBottom: 6 },
-  input: { backgroundColor: isDark ? '#334155' : '#F1F5F9', borderRadius: 12, padding: 14, fontSize: 15, color: isDark ? '#F8FAFC' : '#1E293B' },
+  modalTitulo: { fontSize: 20, fontWeight: 'bold', color: '#1E293B' },
+  modalFechar: { fontSize: 20, color: '#64748B', fontWeight: 'bold', padding: 10 },
+  label: { fontSize: 14, fontWeight: '600', color: '#475569', marginBottom: 6, marginTop: 12 },
+  labelPequeno: { fontSize: 12, fontWeight: '600', color: '#64748B', marginBottom: 6 },
+  input: { backgroundColor: '#F1F5F9', borderRadius: 12, padding: 14, fontSize: 15, color: '#1E293B' },
   linhaDupla: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   metadeInput: { width: '48%' },
+  seletorDuplo: { flexDirection: 'row', backgroundColor: '#F1F5F9', borderRadius: 15, padding: 4 },
+  botaoTipo: { flex: 1, paddingVertical: 10, alignItems: 'center', borderRadius: 12 },
+  botaoTipoAtivoDespesa: { backgroundColor: '#EF4444' },
+  botaoTipoAtivoReceita: { backgroundColor: '#10B981' },
+  textoBotaoTipo: { fontSize: 15, fontWeight: '600', color: '#64748B' },
+  textoBranco: { color: '#FFFFFF' },
   linhaBotoesOpcao: { flexDirection: 'row', justifyContent: 'space-between' },
-  opcaoBtn: { flex: 1, paddingVertical: 8, alignItems: 'center', backgroundColor: isDark ? '#334155' : '#F1F5F9', borderRadius: 10, marginHorizontal: 3 },
+  opcaoBtn: { flex: 1, paddingVertical: 8, alignItems: 'center', backgroundColor: '#F1F5F9', borderRadius: 10, marginHorizontal: 3 },
   opcaoBtnAtivo: { backgroundColor: '#3B82F6' },
-  textoOpcao: { fontSize: 12, fontWeight: '600', color: isDark ? '#94A3B8' : '#64748B' },
-  calculoParcelaTexto: { color: isDark ? '#60A5FA' : '#3B82F6', fontSize: 13, fontWeight: '600', marginTop: 6 },
+  textoOpcao: { fontSize: 12, fontWeight: '600', color: '#64748B' },
+  calculoParcelaTexto: { color: '#3B82F6', fontSize: 13, fontWeight: '600', marginTop: 6 },
   listaCategorias: { flexDirection: 'row', marginBottom: 5 },
-  pillCategoria: { backgroundColor: isDark ? '#334155' : '#F1F5F9', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, marginRight: 8 },
+  pillCategoria: { backgroundColor: '#F1F5F9', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, marginRight: 8 },
   pillCategoriaAtiva: { backgroundColor: '#3B82F6' },
-  textoPill: { fontSize: 13, fontWeight: '500', color: isDark ? '#CBD5E1' : '#64748B' },
-  inputDataBtn: { backgroundColor: isDark ? '#334155' : '#F1F5F9', borderRadius: 12, padding: 14, alignItems: 'center' },
-  inputDataTexto: { fontSize: 14, color: isDark ? '#F8FAFC' : '#1E293B', fontWeight: '500' },
+  textoPill: { fontSize: 13, fontWeight: '500', color: '#64748B' },
+  inputDataBtn: { backgroundColor: '#F1F5F9', borderRadius: 12, padding: 14, alignItems: 'center' },
+  inputDataTexto: { fontSize: 14, color: '#1E293B', fontWeight: '500' },
   botaoSalvar: { backgroundColor: '#3B82F6', paddingVertical: 15, borderRadius: 15, alignItems: 'center', marginTop: 25, marginBottom: 20 },
   textoBotaoSalvar: { color: '#FFF', fontSize: 16, fontWeight: 'bold' },
-  modalFundoCentro: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.75)', justifyContent: 'center', alignItems: 'center' },
-  calendarioBox: { width: '85%', backgroundColor: isDark ? '#1E293B' : '#FFFFFF', borderRadius: 20, padding: 20, alignItems: 'center' },
+  modalFundoCentro: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.65)', justifyContent: 'center', alignItems: 'center' },
+  calendarioBox: { width: '85%', backgroundColor: '#FFFFFF', borderRadius: 20, padding: 20, alignItems: 'center' },
   calTopo: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', width: '100%', marginBottom: 10 },
   calSeta: { fontSize: 22, fontWeight: 'bold', color: '#3B82F6', paddingHorizontal: 10 },
-  calTitulo: { fontSize: 18, fontWeight: 'bold', color: isDark ? '#F8FAFC' : '#1E293B' },
+  calTitulo: { fontSize: 18, fontWeight: 'bold', color: '#1E293B' },
   gridDias: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-start', width: '100%' },
   diaItem: { width: '14.2%', aspectRatio: 1, justifyContent: 'center', alignItems: 'center', marginVertical: 2 },
-  diaTexto: { fontSize: 14, color: isDark ? '#F8FAFC' : '#1E293B', fontWeight: '500' },
-  btnFecharCal: { marginTop: 15, paddingVertical: 8, paddingHorizontal: 20, backgroundColor: isDark ? '#334155' : '#F1F5F9', borderRadius: 10 },
-  textoFecharCal: { color: isDark ? '#CBD5E1' : '#64748B', fontWeight: 'bold', fontSize: 13 },
-  tagWpp: { paddingHorizontal: 6, paddingVertical: 3, borderRadius: 4, marginTop: 6, alignSelf: 'flex-start' },
-  tagWppTexto: { fontSize: 10, color: '#FFFFFF', fontWeight: 'bold' }
+  diaTexto: { fontSize: 14, color: '#1E293B', fontWeight: '500' },
+  btnFecharCal: { marginTop: 15, paddingVertical: 8, paddingHorizontal: 20, backgroundColor: '#F1F5F9', borderRadius: 10 },
+  textoFecharCal: { color: '#64748B', fontWeight: 'bold', fontSize: 13 },
+  gridDiasSemana: { flexDirection: 'row', width: '100%', marginBottom: 10 },
+  diaSemanaTexto: { flex: 1, textAlign: 'center', fontSize: 12, fontWeight: 'bold', color: '#64748B' }
 });
+
+export default function App() {
+  const [session, setSession] = React.useState(null);
+  const [emailAuth, setEmailAuth] = React.useState('');
+  const [passwordAuth, setPasswordAuth] = React.useState('');
+  const [loadingAuth, setLoadingAuth] = React.useState(false);
+
+  React.useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => setSession(session));
+    supabase.auth.onAuthStateChange((_event, session) => setSession(session));
+  }, []);
+
+  async function handleSignUp() {
+    setLoadingAuth(true);
+    const { error } = await supabase.auth.signUp({ email: emailAuth, password: passwordAuth });
+    if (error) alert('Erro ao criar conta: ' + error.message);
+    else alert('Conta criada com sucesso! Já pode entrar.');
+    setLoadingAuth(false);
+  }
+
+  async function handleLogin() {
+    setLoadingAuth(true);
+    const { error } = await supabase.auth.signInWithPassword({ email: emailAuth, password: passwordAuth });
+    if (error) alert('Erro ao entrar: ' + error.message);
+    setLoadingAuth(false);
+  }
+
+  if (!session) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', padding: 20, backgroundColor: '#f8fafc' }}>
+        <View style={{ alignItems: 'center', marginBottom: 30, marginTop: 20 }}>
+          <View style={{ width: 80, height: 80, borderRadius: 24, backgroundColor: '#3B82F6', justifyContent: 'center', alignItems: 'center', marginBottom: 15, shadowColor: '#3B82F6', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 5, elevation: 5 }}>
+            <Feather name="pie-chart" size={40} color="#FFF" />
+          </View>
+          <Text style={{ fontSize: 28, fontWeight: 'bold', color: '#1e293b' }}>
+            App Finanças
+          </Text>
+        </View>
+
+        <TextInput
+          style={{ backgroundColor: '#fff', padding: 15, borderRadius: 12, marginBottom: 10, borderWidth: 1, borderColor: '#cbd5e1' }}
+          placeholder="E-mail"
+          value={emailAuth}
+          onChangeText={setEmailAuth}
+          autoCapitalize="none"
+        />
+        <TextInput
+          style={{ backgroundColor: '#fff', padding: 15, borderRadius: 12, marginBottom: 20, borderWidth: 1, borderColor: '#cbd5e1' }}
+          placeholder="Senha"
+          value={passwordAuth}
+          onChangeText={setPasswordAuth}
+          secureTextEntry
+        />
+        <TouchableOpacity onPress={handleLogin} style={{ backgroundColor: '#3B82F6', padding: 16, borderRadius: 12, marginBottom: 10, shadowColor: '#3B82F6', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 5, elevation: 5 }}>
+          <Text style={{ color: '#fff', textAlign: 'center', fontWeight: 'bold', fontSize: 16 }}>
+            {loadingAuth ? 'A processar...' : 'Entrar'}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={handleSignUp} style={{ padding: 15 }}>
+          <Text style={{ color: '#3B82F6', textAlign: 'center', fontWeight: 'bold' }}>Criar Nova Conta</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  return <MainApp session={session} />;
+}
